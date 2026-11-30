@@ -1,0 +1,841 @@
+---
+title: "GEOG 6000 Final Project"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+jupyter: python3
+---
+
+### Load Libraries and Data
+
+```{python}
+import numpy as np 
+import geopandas as gpd
+import pandas as pd 
+import matplotlib.pyplot as plt
+```
+
+### Links to Data
+
+[WFRC All Jobs Projections (TAZ) - RTP 2023](https://data.wfrc.utah.gov/datasets/bf023bf858574083a5dfbdfe07974ef8/about)
+
+[WFRC Household Projections (TAZ) - RTP 2023](https://data.wfrc.utah.gov/datasets/dac340eaa63d4313a389463b8389cd31/about)
+
+```{python}
+jobs = gpd.read_file('../Data/All_Jobs_TAZ_Projections_RTP_2023.shp')
+
+households = gpd.read_file('../Data/Household_TAZ_Projections_RTP_2023.shp')
+
+type(jobs)
+```
+
+### Filter to only WFRC TAZ
+
+Other MPO agencies use different models to project houshold and jobs data so limiting to only WFRC will keep results constant
+
+```{python}
+jobs_wfrc = jobs[jobs['ModelArea'] == 'Wasatch Front Travel Demand Model']
+
+household_wfrc = households[households['ModelArea'] == 'Wasatch Front Travel Demand Model']
+
+type(jobs_wfrc)
+```
+
+### Calculates the avearge jobs per household for each year
+
+Since there are more jobs per houshold we need to scale the housholds to the average jobs per household for that year.
+
+```{python}
+year_cols = [f"YEAR{year}" for year in range(2019, 2051)]
+jobs_per_household = jobs_wfrc[year_cols].sum() / household_wfrc[year_cols].sum()
+
+print("Average jobs per household by year:")
+for year, average in jobs_per_household.items():
+    print(f"{year}: {average:.2f}")
+
+print(f"Average jobs per houehold for whole dataset")    
+```
+
+### Graph the Average jobs per households
+
+```{python}
+# Convert 'YEAR2019'...'YEAR2050' into integer years for the x-axis
+years = [int(col.replace("YEAR", "")) for col in year_cols]
+
+fig, ax = plt.subplots(figsize=(10, 5), dpi=300)
+
+# Plot line and points
+ax.plot(
+    years, 
+    jobs_per_household.values, 
+    marker="o", 
+    linestyle="-", 
+    color="darkslateblue", 
+    linewidth=2, 
+    markersize=6
+)
+
+# Formatting for publication
+ax.set_title("Projected Regional Average Jobs per Household (2019–2050)", fontsize=13, fontweight="bold", pad=12)
+ax.set_xlabel("Year", fontsize=11)
+ax.set_ylabel("Average Jobs per Household", fontsize=11)
+ax.set_xticks(range(2019, 2051, 3))
+ax.grid(True, linestyle="--", alpha=0.5)
+
+
+plt.tight_layout()
+plt.show()
+```
+
+### Create new DF with the Comm Score for each year
+
+Scale households by the region-wide jobs-per-household average for that year.
+
+```{python}
+# Set TAZID as the index on both GeoDataFrames
+jobs_idx = jobs_wfrc.set_index("TAZID")
+hh_idx = household_wfrc.set_index("TAZID")
+
+# Scale households by the corresponding year's jobs-per-household average
+score_df = jobs_idx[year_cols] / (
+    jobs_idx[year_cols] + hh_idx[year_cols].mul(jobs_per_household, axis="columns")
+)
+
+# Turn score_df back into a GeoDataFrame by attaching the indexed geometry column
+score_gdf = gpd.GeoDataFrame(score_df, geometry=jobs_idx["geometry"], crs=jobs_wfrc.crs)
+```
+
+### Checking for NA values
+
+```{python}
+rows_with_nan = score_gdf.isna().any(axis=1).sum()
+print(f"Rows with NaN: {rows_with_nan}")
+```
+
+### Seperate between transiton NaN and only NaN
+
+The only NaN rows we can drop later because they experience no change which means they are undeveloped
+
+```{python}
+print(f"First check {score_gdf[year_cols].isna().any(axis=1).sum()}")
+
+print(f"second check {score_gdf[year_cols].isna().all(axis=1).sum()}")
+```
+
+### Map out the 94 transition taz
+
+96 taz stay 0 from 2019 till 2050 which we can drop
+
+figure out what to do with the other 94 taz
+
+```{python}
+# Store two boolean checks on year_cols
+has_some_na = score_gdf[year_cols].isna().any(axis=1)
+is_all_na = score_gdf[year_cols].isna().all(axis=1)
+
+# Keep rows where has_some_na is True AND is_all_na is NOT True (~)
+transitional_gdf = score_gdf[has_some_na & ~ is_all_na]
+print(f"Transitional TAZ count: {len(transitional_gdf)}")
+
+# Plot
+ax = score_gdf.plot(color="lightgrey", edgecolor="white", linewidth=0.2, figsize=(8, 10))
+transitional_gdf.plot(ax=ax, color="crimson")
+```
+
+### Drop taz that stay NAN
+
+```{python}
+score_gdf = score_gdf.dropna(subset = year_cols,how ="all")
+
+# Checks for NaN
+rows_with_nan = score_gdf.isna().any(axis=1).sum()
+print(f"Rows with NaN: {rows_with_nan}")
+```
+
+### Backfill rows that transition
+
+Instead of dropping 94 TAZ I will backfill them with the first value. That way we can use them and since the value will stay the same it won't reflect any change
+
+```{python}
+score_gdf[year_cols] = score_gdf[year_cols].bfill(axis = 1)
+
+# Checks for NaN
+rows_with_nan = score_gdf.isna().any(axis=1).sum()
+print(f"Rows with NaN: {rows_with_nan}")
+```
+
+There is still one more row that was not caught. It only has the last few years where it did not stay at 1 fill it with 1.
+
+```{python}
+# Inspect that row
+score_gdf[score_gdf.isna().any(axis=1)]
+```
+
+### Fill NA with 1 for last row
+
+```{python}
+score_gdf[year_cols] = score_gdf[year_cols].fillna(1)
+
+rows_with_nan = score_gdf.isna().any(axis=1).sum()
+print(f"Rows with NaN: {rows_with_nan}")
+```
+
+### Histogram of comm scores for 2020, 2035, and 2050
+
+```{python}
+hist_years = ["YEAR2020", "YEAR2035", "YEAR2050"]
+fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharey=True, dpi=300)
+
+for ax, col in zip(axes, hist_years):
+    yr_label = col.replace("YEAR", "")
+    data = score_gdf[col]
+    
+    # Plot histogram
+    ax.hist(data, bins=25, range=(0, 1), color="steelblue", edgecolor="white", alpha=0.85)
+    
+    # Add reference lines for Mean, Median, and 0.50 Parity
+    ax.axvline(0.5, color="black", linestyle=":", linewidth=1.5, label="Balanced Parity (0.50)")
+    ax.axvline(data.mean(), color="crimson", linestyle="--", linewidth=1.5, label=f"Mean ({data.mean():.2f})")
+    ax.axvline(data.median(), color="darkorange", linestyle="-", linewidth=1.5, label=f"Median ({data.median():.2f})")
+    
+    ax.set_title(f"{yr_label} Community Score Distribution", fontsize=12, fontweight="bold")
+    ax.set_xlabel("Community Score (0 = Housing, 1 = Jobs)", fontsize=10)
+    ax.set_xlim(0, 1)
+    ax.grid(axis="y", linestyle="--", alpha=0.4)
+    ax.legend(fontsize=8.5, loc="upper right")
+
+axes[0].set_ylabel("Number of TAZs", fontsize=11)
+plt.suptitle("Distribution of WFRC TAZ Community Scores Across Time", fontsize=14, fontweight="bold", y=1.03)
+plt.tight_layout()
+plt.show()
+```
+
+### Map Change in comm score
+
+```{python}
+from matplotlib.colors import TwoSlopeNorm
+
+# Calculate net change from 2019 to 2050
+score_gdf["change_19_50"] = score_gdf["YEAR2050"] - score_gdf["YEAR2019"]
+
+# Center the color scale strictly at 0.0
+max_abs_change = max(abs(score_gdf["change_19_50"].min()), abs(score_gdf["change_19_50"].max()))
+norm = TwoSlopeNorm(vmin=-max_abs_change, vcenter=0.0, vmax=max_abs_change)
+
+fig, ax = plt.subplots(figsize=(9, 11), dpi=300)
+
+score_gdf.plot(
+    column="change_19_50",
+    ax=ax,
+    cmap="RdBu_r",
+    norm=norm,
+    edgecolor="grey",
+    linewidth=0.1,
+    legend=True,
+    legend_kwds={
+        "label": "Change in Community Score (2050 minus 2019)\n[← More Residential | More Employment →]",
+        "shrink": 0.65
+    }
+)
+
+ax.set_title("Net Change in TAZ Community Score (2019–2050)", fontsize=13, fontweight="bold", pad=12)
+ax.set_xlabel("Easting [Meters]")
+ax.set_ylabel("Northing [Meters]")
+plt.tight_layout()
+plt.show()
+```
+
+### Import Libraries for analysis
+
+```{python}
+import esda.moran
+import libpysal
+```
+
+### Moran's I with Queen Contiguity
+
+```{python}
+w_queen = libpysal.weights.Queen.from_dataframe(score_gdf, use_index=True)
+
+#row standardize the weights so that they are comparable across TAZs with different numbers of neighbors
+w_queen.transform = "R"
+
+#Drop island polygons
+
+score_gdf = score_gdf.drop(w_queen.islands)
+
+#define the target year
+target_year = "YEAR2020"
+y = score_gdf[target_year]
+```
+
+For some reason I need to run this cell again because it doesn't properly drop the islands
+
+```{python}
+w_queen = libpysal.weights.Queen.from_dataframe(score_gdf, use_index=True)
+
+#row standardize the weights so that they are comparable across TAZs with different numbers of neighbors
+w_queen.transform = "R"
+
+#Drop island polygons
+
+score_gdf = score_gdf.drop(w_queen.islands)
+
+#define the target year
+target_year = "YEAR2020"
+y = score_gdf[target_year]
+```
+
+```{python}
+#run Moran's I test
+moran_queen = esda.moran.Moran(y, w_queen)
+
+print(
+    f"1. Queen Moran's I: {moran_queen.I:.4f} (p-value norm: {moran_queen.p_norm}) (p-value sim: {moran_queen.p_sim})")
+```
+
+### Map Neighbors for visualization
+
+```{python}
+# 1. Select taz_id for focal TAZ
+taz_id = score_gdf.index[1000]
+
+# 2. Get the neighbor IDs for the focal TAZ
+neighbor_ids = w_queen.neighbors[taz_id]
+
+# 3. Slice the GeoDataFrame to get the specific polygons
+focal_gdf = score_gdf.loc[[taz_id]] 
+neighbors_gdf = score_gdf.loc[neighbor_ids]
+
+# 4. Plot the stacked layers
+fig, ax = plt.subplots(figsize=(10, 10))
+
+# Base map (all TAZs in grey)
+score_gdf.plot(ax=ax, color="lightgrey", edgecolor="white", linewidth=0.2)
+
+# Neighbors map (blue)
+neighbors_gdf.plot(ax=ax, color="dodgerblue", edgecolor="white", linewidth=0.5)
+
+# Focal TAZ map (red)
+focal_gdf.plot(ax=ax, color="crimson", edgecolor="black", linewidth=1.5)
+
+# Zoom the camera in closer to the action
+# (GeoPandas total_bounds gives [minx, miny, maxx, maxy])
+minx, miny, maxx, maxy = neighbors_gdf.total_bounds
+ax.set_xlim(minx - 5000, maxx + 5000)
+ax.set_ylim(miny - 5000, maxy + 5000)
+
+plt.title(f"Queen Neighbors for TAZ {taz_id}")
+plt.show()
+```
+
+### Moran's I with KNN at 7
+
+```{python}
+w_knn7 = libpysal.weights.KNN.from_dataframe(score_gdf, k=7, use_index=True)
+w_knn7.transform = "R"
+moran_knn7 = esda.moran.Moran(y, w_knn7)
+```
+
+```{python}
+print(f"2. KNN-7 Moran's I: {moran_knn7.I:.4f} (p-value norm: {moran_knn7.p_norm}) (p-value sim: {moran_knn7.p_sim})")
+```
+
+### Map Neighbors for visualzation
+
+```{python}
+# 1. Select taz_id for focal TAZ
+taz_id = score_gdf.index[1000]
+
+# 2. Get the neighbor IDs for the focal TAZ
+neighbor_ids = w_knn7.neighbors[taz_id]
+
+# 3. Slice the GeoDataFrame to get the specific polygons
+focal_gdf = score_gdf.loc[[taz_id]] 
+neighbors_gdf = score_gdf.loc[neighbor_ids]
+
+# 4. Plot the stacked layers
+fig, ax = plt.subplots(figsize=(10, 10))
+
+# Base map (all TAZs in grey)
+score_gdf.plot(ax=ax, color="lightgrey", edgecolor="white", linewidth=0.2)
+
+# Neighbors map (blue)
+neighbors_gdf.plot(ax=ax, color="dodgerblue", edgecolor="white", linewidth=0.5)
+
+# Focal TAZ map (red)
+focal_gdf.plot(ax=ax, color="crimson", edgecolor="black", linewidth=1.5)
+
+# Zoom the camera in closer to the action
+# (GeoPandas total_bounds gives [minx, miny, maxx, maxy])
+minx, miny, maxx, maxy = neighbors_gdf.total_bounds
+ax.set_xlim(minx - 5000, maxx + 5000)
+ax.set_ylim(miny - 5000, maxy + 5000)
+
+plt.title(f"KNN at 7 Neighbors for TAZ {taz_id}")
+plt.show()
+```
+
+### Hybrid Weights (Queens and KNN)
+
+Combines immediate shared boundaries with a minimum of 7 neighbors
+
+```{python}
+w_hybrid = libpysal.weights.w_union(w_queen, w_knn7)
+w_hybrid.transform = "R"
+moran_hybrid = esda.moran.Moran(y, w_hybrid)
+```
+
+```{python}
+print(
+    f"3. Hybrid Moran's I: {moran_hybrid.I:.4f} (p-value norm: {moran_hybrid.p_norm}) (p-value sim: {moran_hybrid.p_sim})"
+)
+```
+
+### Map Neighbors for visualization
+
+```{python}
+# 1. Select taz_id for focal TAZ
+taz_id = score_gdf.index[1000]
+
+# 2. Get the neighbor IDs for the focal TAZ
+neighbor_ids = w_hybrid.neighbors[taz_id]
+
+# 3. Slice the GeoDataFrame to get the specific polygons
+focal_gdf = score_gdf.loc[[taz_id]] 
+neighbors_gdf = score_gdf.loc[neighbor_ids]
+
+# 4. Plot the stacked layers
+fig, ax = plt.subplots(figsize=(10, 10))
+
+# Base map (all TAZs in grey)
+score_gdf.plot(ax=ax, color="lightgrey", edgecolor="white", linewidth=0.2)
+
+# Neighbors map (blue)
+neighbors_gdf.plot(ax=ax, color="dodgerblue", edgecolor="white", linewidth=0.5)
+
+# Focal TAZ map (red)
+focal_gdf.plot(ax=ax, color="crimson", edgecolor="black", linewidth=1.5)
+
+# Zoom the camera in closer to the action
+# (GeoPandas total_bounds gives [minx, miny, maxx, maxy])
+minx, miny, maxx, maxy = neighbors_gdf.total_bounds
+ax.set_xlim(minx - 5000, maxx + 5000)
+ax.set_ylim(miny - 5000, maxy + 5000)
+
+plt.title(f"Hybrid Neighbors for TAZ {taz_id}")
+plt.show()
+```
+
+### Checking the quality of the different weights
+
+Components - ideally you want 1 component because that means all taz are connected by neighbor links.
+
+Density - percent of all taz to taz pairs that are connected as neighbors. Want density under 1%
+
+```{python}
+
+weights_dict = {
+    "Queen": w_queen,
+    "KNN-7": w_knn7,
+    "Hybrid": w_hybrid,
+}
+
+# Print the network topology stats for each
+for name, w in weights_dict.items():
+    print(f"--- {name} ---")
+    print(f"Components: {w.n_components}")
+    print(f"Neighbors (Min / Mean / Max): {w.min_neighbors} / {w.mean_neighbors:.1f} / {w.max_neighbors}")
+    print(f"Density: {w.pct_nonzero:.3f}%\n")
+
+
+print( f"1. Queen Moran's I: {moran_queen.I:.4f} (p-value norm: {moran_queen.p_norm}) (p-value sim: {moran_queen.p_sim})")
+
+print(f"2. KNN-7 Moran's I: {moran_knn7.I:.4f} (p-value norm: {moran_knn7.p_norm}) (p-value sim: {moran_knn7.p_sim})")
+
+print(f"3. Hybrid Moran's I: {moran_hybrid.I:.4f} (p-value norm: {moran_hybrid.p_norm}) (p-value sim: {moran_hybrid.p_sim})")
+```
+
+### Calculate Global Morans I for each year (Queens)
+
+```{python}
+w_analysis = w_queen 
+
+# 2. Set up empty lists to store the year and the corresponding Moran's I score
+years = list(range(2019, 2051))
+morans_i_scores = []
+p_values = []
+
+# 3. Loop through each year, calculate Moran's I, and store the results
+for year in years:
+    col_name = f"YEAR{year}"
+    y = score_gdf[col_name]
+    
+    # Calculate Global Moran's I
+    mi = esda.moran.Moran(y, w_analysis)
+    
+    # Append the results to our lists
+    morans_i_scores.append(mi.I)
+    p_values.append(mi.p_norm) 
+
+# 4. Plot the timeline
+fig, ax = plt.subplots(figsize=(12, 6))
+
+# Plot the line with circular markers at each year
+ax.plot(years, morans_i_scores, marker='o', linestyle='-', color='dodgerblue', linewidth=2)
+
+# Formatting the chart
+ax.set_title("Trend of Spatial Clustering (Global Moran's I) from 2019 to 2050", fontsize=14)
+ax.set_xlabel("Year", fontsize=12)
+ax.set_ylabel("Global Moran's I", fontsize=12)
+
+# Add a grid and format the x-axis to show every other year clearly
+ax.grid(True, linestyle='--', alpha=0.6)
+ax.set_xticks(range(2019, 2051, 2))
+plt.xticks(rotation=45)
+
+plt.tight_layout()
+plt.show()
+```
+
+### Calculate the Global Morans I for each year (KNN)
+
+```{python}
+w_analysis = w_knn7 
+
+# 2. Set up empty lists to store the year and the corresponding Moran's I score
+years = list(range(2019, 2051))
+morans_i_scores = []
+p_values = []
+
+# 3. Loop through each year, calculate Moran's I, and store the results
+for year in years:
+    col_name = f"YEAR{year}"
+    y = score_gdf[col_name]
+    
+    # Calculate Global Moran's I
+    mi = esda.moran.Moran(y, w_analysis)
+    
+    # Append the results to our lists
+    morans_i_scores.append(mi.I)
+    p_values.append(mi.p_norm) 
+
+# 4. Plot the timeline
+fig, ax = plt.subplots(figsize=(12, 6))
+
+# Plot the line with circular markers at each year
+ax.plot(years, morans_i_scores, marker='o', linestyle='-', color='dodgerblue', linewidth=2)
+
+# Formatting the chart
+ax.set_title("Trend of Spatial Clustering (Global Moran's I) from 2019 to 2050", fontsize=14)
+ax.set_xlabel("Year", fontsize=12)
+ax.set_ylabel("Global Moran's I", fontsize=12)
+
+# Add a grid and format the x-axis to show every other year clearly
+ax.grid(True, linestyle='--', alpha=0.6)
+ax.set_xticks(range(2019, 2051, 2))
+plt.xticks(rotation=45)
+
+plt.tight_layout()
+plt.show()
+```
+
+### Calculate Global Morans I for Each Year (Hybrid)
+
+```{python}
+w_analysis = w_hybrid
+
+# 2. Set up empty lists to store the year and the corresponding Moran's I score
+years = list(range(2019, 2051))
+morans_i_scores = []
+p_values = []
+
+# 3. Loop through each year, calculate Moran's I, and store the results
+for year in years:
+    col_name = f"YEAR{year}"
+    y = score_gdf[col_name]
+    
+    # Calculate Global Moran's I
+    mi = esda.moran.Moran(y, w_analysis)
+    
+    # Append the results to our lists
+    morans_i_scores.append(mi.I)
+    p_values.append(mi.p_norm) 
+
+# 4. Plot the timeline
+fig, ax = plt.subplots(figsize=(12, 6))
+
+# Plot the line with circular markers at each year
+ax.plot(years, morans_i_scores, marker='o', linestyle='-', color='dodgerblue', linewidth=2)
+
+# Formatting the chart
+ax.set_title("Trend of Spatial Clustering (Global Moran's I) from 2019 to 2050", fontsize=14)
+ax.set_xlabel("Year", fontsize=12)
+ax.set_ylabel("Global Moran's I", fontsize=12)
+
+# Add a grid and format the x-axis to show every other year clearly
+ax.grid(True, linestyle='--', alpha=0.6)
+ax.set_xticks(range(2019, 2051, 2))
+plt.xticks(rotation=45)
+
+plt.tight_layout()
+plt.show()
+```
+
+### Local Morans I every 10 years (KNN)
+
+```{python}
+import matplotlib.patches as mpatches
+```
+
+```{python}
+import esda.moran
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+
+# 1. Choose your spatial weights matrix, target years, and Mixed Use bounds
+w_analysis = w_knn7  # Swap with w_knn7 if preferred
+lisa_years = [2020, 2030, 2040, 2050]
+mixed_min, mixed_max = 0.4, 0.6  # Community Score range for Mixed Use
+
+# 2. Define LISA colors and labels tailored to your Community Score
+lisa_colors = {
+    "Not Significant": "#e0e0e0",          # Light grey
+    "Mixed Use (0.4–0.6)": "#4daf4a",      # Green
+    "HH (Job Cluster)": "#d7191c",         # Red
+    "LL (Residential Cluster)": "#2c7bb6", # Blue
+    "HL (Job Outlier)": "#fdae61",         # Orange
+    "LH (Residential Outlier)": "#abd9e9", # Light blue
+}
+
+# 3. Run Local Moran's I for each decade and store the cluster labels
+lisa_gdf = score_gdf.copy()
+
+for year in lisa_years:
+    col = f"YEAR{year}"
+    lisa = esda.moran.Moran_Local(lisa_gdf[col], w_analysis, permutations=999)
+    
+    # Assign LISA labels where p_sim < 0.05; carve Mixed Use out of Not Significant
+    sig = lisa.p_sim < 0.05
+    labels = ["Not Significant"] * len(lisa_gdf)
+    
+    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_gdf[col])):
+        if is_sig:
+            if quad == 1:
+                labels[i] = "HH (Job Cluster)"
+            elif quad == 2:
+                labels[i] = "LH (Residential Outlier)"
+            elif quad == 3:
+                labels[i] = "LL (Residential Cluster)"
+            elif quad == 4:
+                labels[i] = "HL (Job Outlier)"
+        elif mixed_min <= val <= mixed_max:
+            labels[i] = "Mixed Use (0.4–0.6)"
+                
+    lisa_gdf[f"LISA_{year}"] = labels
+
+# 4. Generate 4 individual full-size plots with dynamic category counts in the legend
+for year in lisa_years:
+    fig, ax = plt.subplots(figsize=(8, 12))
+    col = f"LISA_{year}"
+    legend_patches = []
+    
+    for label, color in lisa_colors.items():
+        subset = lisa_gdf[lisa_gdf[col] == label]
+        count = len(subset)
+        
+        if count > 0:
+            subset.plot(ax=ax, color=color, edgecolor="white", linewidth=0.15)
+            
+        # Build legend entry with the exact TAZ count for this year
+        legend_patches.append(
+            mpatches.Patch(color=color, label=f"{label} (n={count:,})")
+        )
+            
+    ax.set_title(f"Wasatch Front Local Moran's I Clusters KNN ({year})", fontsize=15)
+    ax.set_axis_off()
+    ax.legend(
+        handles=legend_patches,
+        loc="upper right",
+        fontsize=10,
+        frameon=True,
+        facecolor="white",
+    )
+    
+    plt.tight_layout()
+    plt.show()
+```
+
+### Local Moran's I (Queen)
+
+```{python}
+w_analysis = w_queen 
+lisa_years = [2020, 2030, 2040, 2050]
+mixed_min, mixed_max = 0.4, 0.6  # Community Score range for Mixed Use
+
+# 2. Define LISA colors and labels tailored to your Community Score
+lisa_colors = {
+    "Not Significant": "#e0e0e0",          # Light grey
+    "Mixed Use (0.4–0.6)": "#4daf4a",      # Green
+    "HH (Job Cluster)": "#d7191c",         # Red
+    "LL (Residential Cluster)": "#2c7bb6", # Blue
+    "HL (Job Outlier)": "#fdae61",         # Orange
+    "LH (Residential Outlier)": "#abd9e9", # Light blue
+}
+
+# 3. Run Local Moran's I for each decade and store the cluster labels
+lisa_gdf = score_gdf.copy()
+
+for year in lisa_years:
+    col = f"YEAR{year}"
+    lisa = esda.moran.Moran_Local(lisa_gdf[col], w_analysis, permutations=999)
+    
+    # Assign LISA labels where p_sim < 0.05; carve Mixed Use out of Not Significant
+    sig = lisa.p_sim < 0.05
+    labels = ["Not Significant"] * len(lisa_gdf)
+    
+    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_gdf[col])):
+        if is_sig:
+            if quad == 1:
+                labels[i] = "HH (Job Cluster)"
+            elif quad == 2:
+                labels[i] = "LH (Residential Outlier)"
+            elif quad == 3:
+                labels[i] = "LL (Residential Cluster)"
+            elif quad == 4:
+                labels[i] = "HL (Job Outlier)"
+        elif mixed_min <= val <= mixed_max:
+            labels[i] = "Mixed Use (0.4–0.6)"
+                
+    lisa_gdf[f"LISA_{year}"] = labels
+
+# 4. Generate 4 individual full-size plots with dynamic category counts in the legend
+for year in lisa_years:
+    fig, ax = plt.subplots(figsize=(8, 12))
+    col = f"LISA_{year}"
+    legend_patches = []
+    
+    for label, color in lisa_colors.items():
+        subset = lisa_gdf[lisa_gdf[col] == label]
+        count = len(subset)
+        
+        if count > 0:
+            subset.plot(ax=ax, color=color, edgecolor="white", linewidth=0.15)
+            
+        # Build legend entry with the exact TAZ count for this year
+        legend_patches.append(
+            mpatches.Patch(color=color, label=f"{label} (n={count:,})")
+        )
+            
+    ax.set_title(f"Wasatch Front Local Moran's I Clusters Queen ({year})", fontsize=15)
+    ax.set_axis_off()
+    ax.legend(
+        handles=legend_patches,
+        loc="upper right",
+        fontsize=10,
+        frameon=True,
+        facecolor="white",
+    )
+    
+    plt.tight_layout()
+    plt.show()
+```
+
+### Plot areas where clusters are growing/shrinking
+
+Change to KNN
+
+```{python}
+# 1. Classify cluster formation and change from your existing LISA_2020 and LISA_2050 columns
+def classify_transition(row):
+    c20, c50 = row["LISA_2020"], row["LISA_2050"]
+    
+    if c20 != "HH (Job Cluster)" and c50 == "HH (Job Cluster)":
+        return "New Job Cluster (Formed by 2050)"
+    elif c20 == "HH (Job Cluster)" and c50 == "HH (Job Cluster)":
+        return "Persistent Job Cluster (2020 & 2050)"
+    elif c20 != "LL (Residential Cluster)" and c50 == "LL (Residential Cluster)":
+        return "New Residential Cluster (Formed by 2050)"
+    elif c20 == "LL (Residential Cluster)" and c50 == "LL (Residential Cluster)":
+        return "Persistent Residential Cluster (2020 & 2050)"
+    elif c20 in ["HH (Job Cluster)", "LL (Residential Cluster)"] and c50 not in ["HH (Job Cluster)", "LL (Residential Cluster)"]:
+        return "Dissolved Cluster (Lost Significance)"
+    elif c50 == "Mixed Use (0.4–0.6)":
+        return "Mixed Use in 2050 (0.4–0.6)"
+    else:
+        return "Not Significant / Other"
+
+lisa_gdf["Cluster_Change_20_50"] = lisa_gdf.apply(classify_transition, axis=1)
+
+# 2. Define colors for cluster emergence and persistence
+transition_palette = {
+    "New Job Cluster (Formed by 2050)": "#ff0000",               # Bright Red
+    "Persistent Job Cluster (2020 & 2050)": "#800000",           # Dark Maroon
+    "New Residential Cluster (Formed by 2050)": "#00bfff",       # Bright Cyan-Blue
+    "Persistent Residential Cluster (2020 & 2050)": "#08306b",   # Dark Navy
+    "Dissolved Cluster (Lost Significance)": "#9970ab",          # Purple
+    "Mixed Use in 2050 (0.4–0.6)": "#4daf4a",                    # Green
+    "Not Significant / Other": "#e0e0e0"                         # Light Grey
+}
+
+# 3. Plot single-panel Cluster Formation & Change map with dynamic TAZ counts
+fig, ax = plt.subplots(figsize=(8, 12), dpi=300)
+legend_patches = []
+
+for label, color in transition_palette.items():
+    subset = lisa_gdf[lisa_gdf["Cluster_Change_20_50"] == label]
+    count = len(subset)
+    
+    if count > 0:
+        subset.plot(ax=ax, color=color, edgecolor="white", linewidth=0.15)
+        
+    legend_patches.append(
+        mpatches.Patch(color=color, label=f"{label} (n={count:,})")
+    )
+
+ax.set_title("Wasatch Front Spatial Cluster Formation & Change KNN (2020 → 2050)", fontsize=14, fontweight="bold")
+ax.set_axis_off()
+ax.legend(
+    handles=legend_patches,
+    loc="upper right",
+    fontsize=9.5,
+    title="Cluster Dynamics (p < 0.05)",
+    frameon=True,
+    facecolor="white",
+)
+
+plt.tight_layout()
+plt.show()
+```
+
+### Housing-Dominant,Balanced and Job-Dominant Tazs Over Time
+
+```{python}
+years = [int(col.replace("YEAR", "")) for col in year_cols]
+res_pct, bal_pct, emp_pct = [], [], []
+total_taz = len(score_gdf)
+
+for col in year_cols:
+    s = score_gdf[col]
+    res_pct.append((s <= 0.44).sum() / total_taz * 100)
+    bal_pct.append(((s > 0.44) & (s <= 0.64)).sum() / total_taz * 100)
+    emp_pct.append((s > 0.64).sum() / total_taz * 100)
+
+fig, ax = plt.subplots(figsize=(10, 5), dpi=300)
+
+ax.plot(years, res_pct, label="Residential-Dominant (Score ≤ 0.44)", color="#2c7bb6", linewidth=2.5)
+ax.plot(years, emp_pct, label="Employment-Dominant (Score > 0.64)", color="#d7191c", linewidth=2.5)
+ax.plot(years, bal_pct, label="Balanced / Mixed-Use (0.44 < Score ≤ 0.64)", color="#2ca25f", linewidth=2.5, linestyle="--")
+
+ax.set_title("Share of TAZs by Jobs-Housing Balance Regime (2019–2050)", fontsize=13, fontweight="bold", pad=12)
+ax.set_xlabel("Year", fontsize=11)
+ax.set_ylabel("Percentage of TAZs (%)", fontsize=11)
+ax.set_xticks(range(2019, 2051, 3))
+ax.grid(True, linestyle="--", alpha=0.5)
+ax.legend(fontsize=10, loc="center right")
+
+plt.tight_layout()
+plt.show()
+```
