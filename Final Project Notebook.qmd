@@ -89,7 +89,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-### Create new DF with the Comm Score for each year
+### Create new DF with the Comm Score for each year 
 
 Scale households by the region-wide jobs-per-household average for that year.
 
@@ -115,7 +115,6 @@ print(f"Rows with NaN: {rows_with_nan}")
 ```
 
 ### Seperate between transiton NaN and only NaN
-
 The only NaN rows we can drop later because they experience no change which means they are undeveloped
 
 ```{python}
@@ -125,7 +124,6 @@ print(f"second check {score_gdf[year_cols].isna().all(axis=1).sum()}")
 ```
 
 ### Map out the 94 transition taz
-
 96 taz stay 0 from 2019 till 2050 which we can drop
 
 figure out what to do with the other 94 taz
@@ -155,7 +153,6 @@ print(f"Rows with NaN: {rows_with_nan}")
 ```
 
 ### Backfill rows that transition
-
 Instead of dropping 94 TAZ I will backfill them with the first value. That way we can use them and since the value will stay the same it won't reflect any change
 
 ```{python}
@@ -166,7 +163,7 @@ rows_with_nan = score_gdf.isna().any(axis=1).sum()
 print(f"Rows with NaN: {rows_with_nan}")
 ```
 
-There is still one more row that was not caught. It only has the last few years where it did not stay at 1 fill it with 1.
+There is still one more row that was not caught. It only has the last few years where it did not stay at 1 fill it with 1. 
 
 ```{python}
 # Inspect that row
@@ -431,7 +428,7 @@ plt.show()
 
 ### Checking the quality of the different weights
 
-Components - ideally you want 1 component because that means all taz are connected by neighbor links.
+Components - ideally you want 1 component because that means all taz are connected by neighbor links. 
 
 Density - percent of all taz to taz pairs that are connected as neighbors. Want density under 1%
 
@@ -611,17 +608,17 @@ lisa_colors = {
 }
 
 # 3. Run Local Moran's I for each decade and store the cluster labels
-lisa_gdf = score_gdf.copy()
+lisa_knn_gdf = score_gdf.copy()
 
 for year in lisa_years:
     col = f"YEAR{year}"
-    lisa = esda.moran.Moran_Local(lisa_gdf[col], w_analysis, permutations=999)
+    lisa = esda.moran.Moran_Local(lisa_knn_gdf[col], w_analysis, permutations=999)
     
     # Assign LISA labels where p_sim < 0.05; carve Mixed Use out of Not Significant
     sig = lisa.p_sim < 0.05
-    labels = ["Not Significant"] * len(lisa_gdf)
+    labels = ["Not Significant"] * len(lisa_knn_gdf)
     
-    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_gdf[col])):
+    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_knn_gdf[col])):
         if is_sig:
             if quad == 1:
                 labels[i] = "HH (Job Cluster)"
@@ -634,7 +631,7 @@ for year in lisa_years:
         elif mixed_min <= val <= mixed_max:
             labels[i] = "Mixed Use (0.4–0.6)"
                 
-    lisa_gdf[f"LISA_{year}"] = labels
+    lisa_knn_gdf[f"LISA_{year}"] = labels
 
 # 4. Generate 4 individual full-size plots with dynamic category counts in the legend
 for year in lisa_years:
@@ -643,7 +640,7 @@ for year in lisa_years:
     legend_patches = []
     
     for label, color in lisa_colors.items():
-        subset = lisa_gdf[lisa_gdf[col] == label]
+        subset = lisa_knn_gdf[lisa_knn_gdf[col] == label]
         count = len(subset)
         
         if count > 0:
@@ -686,17 +683,17 @@ lisa_colors = {
 }
 
 # 3. Run Local Moran's I for each decade and store the cluster labels
-lisa_gdf = score_gdf.copy()
+lisa_queen_gdf = score_gdf.copy()
 
 for year in lisa_years:
     col = f"YEAR{year}"
-    lisa = esda.moran.Moran_Local(lisa_gdf[col], w_analysis, permutations=999)
+    lisa = esda.moran.Moran_Local(lisa_queen_gdf[col], w_analysis, permutations=999)
     
     # Assign LISA labels where p_sim < 0.05; carve Mixed Use out of Not Significant
     sig = lisa.p_sim < 0.05
-    labels = ["Not Significant"] * len(lisa_gdf)
+    labels = ["Not Significant"] * len(lisa_queen_gdf)
     
-    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_gdf[col])):
+    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_queen_gdf[col])):
         if is_sig:
             if quad == 1:
                 labels[i] = "HH (Job Cluster)"
@@ -709,7 +706,7 @@ for year in lisa_years:
         elif mixed_min <= val <= mixed_max:
             labels[i] = "Mixed Use (0.4–0.6)"
                 
-    lisa_gdf[f"LISA_{year}"] = labels
+    lisa_queen_gdf[f"LISA_{year}"] = labels
 
 # 4. Generate 4 individual full-size plots with dynamic category counts in the legend
 for year in lisa_years:
@@ -718,7 +715,7 @@ for year in lisa_years:
     legend_patches = []
     
     for label, color in lisa_colors.items():
-        subset = lisa_gdf[lisa_gdf[col] == label]
+        subset = lisa_queen_gdf[lisa_queen_gdf[col] == label]
         count = len(subset)
         
         if count > 0:
@@ -743,12 +740,10 @@ for year in lisa_years:
     plt.show()
 ```
 
-### Plot areas where clusters are growing/shrinking
-
-Change to KNN
+### Plot areas where clusters are growing/shrinking (KNN)
 
 ```{python}
-# 1. Classify cluster formation and change from your existing LISA_2020 and LISA_2050 columns
+# 1. Classify cluster formation and change from your existing KNN LISA_2020 and LISA_2050 columns
 def classify_transition(row):
     c20, c50 = row["LISA_2020"], row["LISA_2050"]
     
@@ -767,7 +762,7 @@ def classify_transition(row):
     else:
         return "Not Significant / Other"
 
-lisa_gdf["Cluster_Change_20_50"] = lisa_gdf.apply(classify_transition, axis=1)
+lisa_knn_gdf["Cluster_Change_20_50"] = lisa_knn_gdf.apply(classify_transition, axis=1)
 
 # 2. Define colors for cluster emergence and persistence
 transition_palette = {
@@ -785,7 +780,7 @@ fig, ax = plt.subplots(figsize=(8, 12), dpi=300)
 legend_patches = []
 
 for label, color in transition_palette.items():
-    subset = lisa_gdf[lisa_gdf["Cluster_Change_20_50"] == label]
+    subset = lisa_knn_gdf[lisa_knn_gdf["Cluster_Change_20_50"] == label]
     count = len(subset)
     
     if count > 0:
@@ -838,4 +833,306 @@ ax.legend(fontsize=10, loc="center right")
 
 plt.tight_layout()
 plt.show()
+```
+
+## Baseline Jobs-Housing Affordability Match (Bivariate LISA)
+
+### 1. Calculate NAICS-Weighted Workplace Salary ($X$) per Census Tract
+
+```{python}
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import geopandas as gpd
+import libpysal
+import esda
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+
+# Load LODES 2024 Utah WAC block-level jobs with w_geocode preserved as string
+wac_primary = Path("data/ut_wac_S000_JT00_2024.csv")
+wac_fallback = Path("data/ut_wac_SI03_JT05_2024.csv")
+
+if wac_primary.exists():
+    wac_path = wac_primary
+elif wac_fallback.exists():
+    # Note: S000_JT00 not found; loading the SI03_JT05 LODES WAC file instead
+    wac_path = wac_fallback
+else:
+    raise FileNotFoundError(f"Neither {wac_primary} nor {wac_fallback} was found.")
+
+print(f"Loading LODES WAC data from: {wac_path}")
+wac_df = pd.read_csv(wac_path, dtype={"w_geocode": str})
+
+# Extract 11-digit Census Tract GEOID from the 15-digit block geocode
+wac_df["GEOID"] = wac_df["w_geocode"].str.strip().str[:11]
+
+# Aggregate total jobs (C000) and sector jobs (CNS01-CNS20) by Census Tract
+cns_cols = [f"CNS{i:02d}" for i in range(1, 21)]
+wac_tract = wac_df.groupby("GEOID", as_index=False)[["C000"] + cns_cols].sum()
+
+# Load BLS QCEW 2024 Annual Averages for Utah statewide
+qcew_df = pd.read_csv("data/49000.csv", dtype={"industry_code": str})
+qcew_df["own_code"] = pd.to_numeric(qcew_df["own_code"], errors="coerce")
+qcew_df["agglvl_code"] = pd.to_numeric(qcew_df["agglvl_code"], errors="coerce")
+qcew_df["avg_annual_pay"] = pd.to_numeric(qcew_df["avg_annual_pay"], errors="coerce")
+
+# Filter to Total Covered (own_code == 0) statewide 2-digit NAICS sectors (agglvl_code == 54)
+qcew_sectors = qcew_df[
+    (qcew_df["own_code"] == 0) & (qcew_df["agglvl_code"] == 54)
+].copy()
+qcew_sectors["industry_code"] = qcew_sectors["industry_code"].str.strip()
+pay_by_naics = qcew_sectors.set_index("industry_code")["avg_annual_pay"].to_dict()
+
+# Map LODES CNS01-CNS20 columns to BLS 2-digit NAICS industry codes
+cns_to_naics = {
+    "CNS01": "11",
+    "CNS02": "21",
+    "CNS03": "22",
+    "CNS04": "23",
+    "CNS05": "31-33",
+    "CNS06": "42",
+    "CNS07": "44-45",
+    "CNS08": "48-49",
+    "CNS09": "51",
+    "CNS10": "52",
+    "CNS11": "53",
+    "CNS12": "54",
+    "CNS13": "55",
+    "CNS14": "56",
+    "CNS15": "61",
+    "CNS16": "62",
+    "CNS17": "71",
+    "CNS18": "72",
+    "CNS19": "81",
+    "CNS20": "92",
+}
+
+# Compute job-weighted average annual pay across all 20 sectors per tract
+sector_pay = pd.Series({cns: pay_by_naics.get(naics, np.nan) for cns, naics in cns_to_naics.items()})
+valid_cns = sector_pay.dropna().index.tolist()
+
+total_sector_jobs = wac_tract[valid_cns].sum(axis=1)
+weighted_payroll = wac_tract[valid_cns].mul(sector_pay[valid_cns], axis="columns").sum(axis=1)
+
+# Drop tracts with 0 jobs before computing estimated average workplace salary
+wac_tract = wac_tract.loc[total_sector_jobs > 0].copy()
+wac_tract["est_avg_salary"] = (
+    weighted_payroll.loc[wac_tract.index] / total_sector_jobs.loc[wac_tract.index]
+)
+
+print(f"Utah tracts with non-zero sector jobs: {len(wac_tract):,}")
+print(f"Statewide mean tract salary: ${wac_tract['est_avg_salary'].mean():,.0f}")
+```
+
+### 2. Clean ACS 5-Year Housing Cost Data ($Y$)
+
+```{python}
+def load_acs_housing_metric(filepath, raw_col, out_col):
+    """Load an ACS 5-year CSV, extract 11-digit GEOID, and parse numeric values."""
+    df = pd.read_csv(filepath, skiprows=[1], dtype={"GEO_ID": str, raw_col: str})
+    df["GEOID"] = df["GEO_ID"].str.strip().str[-11:]
+    # Strip ACS top-coding/formatting symbols (+, ,) and coerce suppression flags (-, **, N) to NaN
+    cleaned = df[raw_col].astype(str).str.replace(r"[+,]", "", regex=True).str.strip()
+    df[out_col] = pd.to_numeric(cleaned, errors="coerce")
+    return df[["GEOID", out_col]]
+
+home_value_df = load_acs_housing_metric(
+    "data/ACSDT5Y2024.B25077-Data.csv",
+    raw_col="B25077_001E",
+    out_col="median_home_value",
+)
+gross_rent_df = load_acs_housing_metric(
+    "data/ACSDT5Y2024.B25064-Data.csv",
+    raw_col="B25064_001E",
+    out_col="median_gross_rent",
+)
+
+print(f"Valid Median Home Value tracts: {home_value_df['median_home_value'].notna().sum():,}")
+print(f"Valid Median Gross Rent tracts: {gross_rent_df['median_gross_rent'].notna().sum():,}")
+```
+
+### 3. Spatial Join & Filtering
+
+```{python}
+# Six Wasatch Front counties: Box Elder, Davis, Salt Lake, Tooele, Utah, Weber
+wasatch_front_counties = ["003", "011", "035", "045", "049", "057"]
+
+tracts_gdf = gpd.read_file("data/tl_2024_49_tract.shp")
+tracts_gdf["COUNTYFP"] = tracts_gdf["COUNTYFP"].astype(str).str.zfill(3)
+tracts_gdf["GEOID"] = tracts_gdf["GEOID"].astype(str).str.zfill(11)
+
+tracts_wf = tracts_gdf[tracts_gdf["COUNTYFP"].isin(wasatch_front_counties)].copy()
+
+# Reproject to match the CRS of the WFRC TAZ maps (NAD83 / UTM Zone 12N)
+target_crs = score_gdf.crs if "score_gdf" in globals() and score_gdf.crs is not None else "EPSG:26912"
+tracts_wf = tracts_wf.to_crs(target_crs)
+
+# Merge tract polygons with LODES workplace salary and both ACS housing cost tables
+tracts_merged = (
+    tracts_wf
+    .merge(wac_tract[["GEOID", "C000", "est_avg_salary"]], on="GEOID", how="left")
+    .merge(home_value_df, on="GEOID", how="left")
+    .merge(gross_rent_df, on="GEOID", how="left")
+)
+
+print(f"Wasatch Front Census Tracts: {len(tracts_merged):,} (CRS: {tracts_merged.crs})")
+```
+
+### 4. Bivariate Global Moran's I & Bivariate LISA
+
+```{python}
+biv_colors = {
+    "HH: High Salary / High Price": "#d7191c",
+    "LH: Low Salary / High Price (Mismatch)": "#756bb1",
+    "LL: Low Salary / Low Price": "#2c7bb6",
+    "HL: High Salary / Low Price": "#fdae61",
+    "Not Significant": "#e0e0e0",
+}
+
+quad_labels = {
+    1: "HH: High Salary / High Price",
+    2: "LH: Low Salary / High Price (Mismatch)",
+    3: "LL: Low Salary / Low Price",
+    4: "HL: High Salary / Low Price",
+}
+
+def run_bivariate_lisa(gdf, x_col, y_col, market_name, k=7, permutations=999, seed=42):
+    """Run Bivariate Global Moran's I and Bivariate LISA on complete cases with KNN weights."""
+    clean_gdf = gdf.dropna(subset=[x_col, y_col]).copy().reset_index(drop=True)
+    
+    # Build row-standardized KNN (k=7) spatial weights matrix
+    w_knn = libpysal.weights.KNN.from_dataframe(clean_gdf, k=k)
+    w_knn.transform = "R"
+    
+    x = clean_gdf[x_col].to_numpy()
+    y = clean_gdf[y_col].to_numpy()
+    
+    # Bivariate Global Moran's I
+    np.random.seed(seed)
+    global_bv = esda.Moran_BV(x, y, w_knn, permutations=permutations)
+    print(f"{market_name} — Bivariate Global Moran's I: {global_bv.I:.4f} (p_sim: {global_bv.p_sim:.4f})")
+    
+    # Bivariate LISA (PySAL quadrants: 1=HH, 2=LH, 3=LL, 4=HL)
+    np.random.seed(seed)
+    local_bv = esda.Moran_Local_BV(x, y, w_knn, permutations=permutations, seed=seed)
+    
+    sig = local_bv.p_sim < 0.05
+    clean_gdf["biv_lisa_regime"] = [
+        quad_labels[q] if is_sig else "Not Significant"
+        for is_sig, q in zip(sig, local_bv.q)
+    ]
+    return clean_gdf, global_bv, local_bv
+
+sales_gdf, sales_global_bv, sales_local_bv = run_bivariate_lisa(
+    tracts_merged,
+    x_col="est_avg_salary",
+    y_col="median_home_value",
+    market_name="Sales Market (Workplace Salary vs. Median Home Value)",
+)
+
+rental_gdf, rental_global_bv, rental_local_bv = run_bivariate_lisa(
+    tracts_merged,
+    x_col="est_avg_salary",
+    y_col="median_gross_rent",
+    market_name="Rental Market (Workplace Salary vs. Median Gross Rent)",
+)
+```
+
+### 5. Publication-Ready Visualizations & Summary Table
+
+```{python}
+# 1x2 side-by-side Bivariate LISA maps for Sales and Rental markets
+fig, axes = plt.subplots(1, 2, figsize=(16, 11), dpi=300)
+
+market_panels = [
+    (
+        axes[0],
+        sales_gdf,
+        f"Sales Market: Workplace Salary vs. Home Value\n(KNN-7 Bivariate Moran's I = {sales_global_bv.I:.3f}, p = {sales_global_bv.p_sim:.3f})",
+    ),
+    (
+        axes[1],
+        rental_gdf,
+        f"Rental Market: Workplace Salary vs. Gross Rent\n(KNN-7 Bivariate Moran's I = {rental_global_bv.I:.3f}, p = {rental_global_bv.p_sim:.3f})",
+    ),
+]
+
+for ax, market_gdf, panel_title in market_panels:
+    # Subtle background outline for any excluded tracts (e.g., 0 jobs or suppressed ACS)
+    tracts_wf.plot(ax=ax, color="#f2f2f2", edgecolor="white", linewidth=0.15)
+    legend_patches = []
+    
+    for label, color in biv_colors.items():
+        subset = market_gdf[market_gdf["biv_lisa_regime"] == label]
+        count = len(subset)
+        
+        if count > 0:
+            subset.plot(ax=ax, color=color, edgecolor="white", linewidth=0.15)
+            
+        legend_patches.append(
+            mpatches.Patch(color=color, label=f"{label} (n={count:,})")
+        )
+        
+    ax.set_title(panel_title, fontsize=12.5, fontweight="bold", pad=10)
+    ax.set_axis_off()
+    ax.legend(
+        handles=legend_patches,
+        loc="upper right",
+        fontsize=8.5,
+        title="Bivariate LISA (p < 0.05)",
+        frameon=True,
+        facecolor="white",
+    )
+
+plt.suptitle(
+    "Wasatch Front Jobs-Housing Affordability Match (2024 Baseline Bivariate LISA, KNN-7)",
+    fontsize=15,
+    fontweight="bold",
+    y=0.98,
+)
+plt.tight_layout()
+plt.show()
+
+# Summary table across the four significant LISA quadrants for both markets
+ordered_quadrants = [
+    "HH: High Salary / High Price",
+    "LH: Low Salary / High Price (Mismatch)",
+    "LL: Low Salary / Low Price",
+    "HL: High Salary / Low Price",
+]
+
+def summarize_quadrants(market_gdf, market_label):
+    """Summarize tract counts and average salary/housing cost across the four LISA quadrants."""
+    rows = []
+    for regime in ordered_quadrants:
+        sub = market_gdf[market_gdf["biv_lisa_regime"] == regime]
+        rows.append({
+            "Market": market_label,
+            "LISA Quadrant": regime,
+            "Tracts (n)": len(sub),
+            "Avg Workplace Salary ($)": sub["est_avg_salary"].mean(),
+            "Avg Median Home Value ($)": sub["median_home_value"].mean(),
+            "Avg Median Gross Rent ($)": sub["median_gross_rent"].mean(),
+        })
+    return pd.DataFrame(rows)
+
+summary_df = pd.concat(
+    [
+        summarize_quadrants(sales_gdf, "Sales Market"),
+        summarize_quadrants(rental_gdf, "Rental Market"),
+    ],
+    ignore_index=True,
+)
+
+# Format currency and counts for clean display
+formatted_summary = summary_df.copy()
+formatted_summary["Tracts (n)"] = formatted_summary["Tracts (n)"].map(lambda v: f"{v:,}")
+for col in ["Avg Workplace Salary ($)", "Avg Median Home Value ($)", "Avg Median Gross Rent ($)"]:
+    formatted_summary[col] = formatted_summary[col].map(
+        lambda v: f"${v:,.0f}" if pd.notna(v) else "N/A"
+    )
+
+print("\nBaseline Bivariate LISA Summary Table (Significant Tracts, p < 0.05):")
+print(formatted_summary.to_string(index=False))
 ```
