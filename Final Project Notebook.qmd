@@ -89,7 +89,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-### Create new DF with the Comm Score for each year 
+### Create new DF with the Comm Score for each year
 
 Scale households by the region-wide jobs-per-household average for that year.
 
@@ -115,6 +115,7 @@ print(f"Rows with NaN: {rows_with_nan}")
 ```
 
 ### Seperate between transiton NaN and only NaN
+
 The only NaN rows we can drop later because they experience no change which means they are undeveloped
 
 ```{python}
@@ -124,11 +125,74 @@ print(f"second check {score_gdf[year_cols].isna().all(axis=1).sum()}")
 ```
 
 ### Map out the 94 transition taz
+
 96 taz stay 0 from 2019 till 2050 which we can drop
 
 figure out what to do with the other 94 taz
 
 ```{python}
+import os
+import sys
+from pathlib import Path
+import pyproj
+import matplotlib.patches as mpatches
+import matplotlib.patheffects as pe
+from shapely.geometry import Point
+
+def ensure_pyproj_datadir():
+    """Point pyproj to the active Python environment's proj.db on Windows."""
+    for candidate_proj in [
+        Path(sys.prefix) / "Library" / "share" / "proj",
+        Path(pyproj.__file__).resolve().parent / "proj_dir" / "share" / "proj",
+    ]:
+        if (candidate_proj / "proj.db").exists():
+            os.environ["PROJ_DATA"] = str(candidate_proj)
+            os.environ["PROJ_LIB"] = str(candidate_proj)
+            pyproj.datadir.set_data_dir(str(candidate_proj))
+            break
+
+WASATCH_CITY_COORDS = {
+    "Brigham City": (41.5102, -112.0155, (6, 4)),
+    "Ogden": (41.2230, -111.9738, (6, 4)),
+    "Layton": (41.0602, -111.9711, (6, -4)),
+    "Salt Lake City": (40.7608, -111.8910, (6, 5)),
+    "West Valley City": (40.6916, -112.0011, (-6, -8)),
+    "Tooele": (40.5308, -112.2983, (6, 4)),
+    "Sandy": (40.5649, -111.8389, (6, -2)),
+    "Lehi": (40.3916, -111.8508, (-6, -8)),
+    "Provo": (40.2338, -111.6585, (6, 4)),
+}
+
+def add_wasatch_city_labels(ax, target_crs, geo_crs="EPSG:4326", fontsize=8.5, markersize=18):
+    """Plot Wasatch Front city markers and haloed labels onto an existing map axis."""
+    ensure_pyproj_datadir()
+    city_gdf = gpd.GeoDataFrame(
+        {
+            "name": list(WASATCH_CITY_COORDS.keys()),
+            "offset": [v[2] for v in WASATCH_CITY_COORDS.values()],
+        },
+        geometry=[Point(lon, lat) for lat, lon, _ in WASATCH_CITY_COORDS.values()],
+        crs=geo_crs,
+    ).to_crs(target_crs)
+
+    city_gdf.plot(ax=ax, color="#111111", markersize=markersize, zorder=5)
+    for _, row in city_gdf.iterrows():
+        dx, dy = row["offset"]
+        ha = "right" if dx < 0 else "left"
+        ax.annotate(
+            row["name"],
+            xy=(row.geometry.x, row.geometry.y),
+            xytext=(dx, dy),
+            textcoords="offset points",
+            fontsize=fontsize,
+            fontweight="bold",
+            color="#111111",
+            ha=ha,
+            va="center",
+            zorder=6,
+            path_effects=[pe.withStroke(linewidth=2.5, foreground="white")],
+        )
+
 # Store two boolean checks on year_cols
 has_some_na = score_gdf[year_cols].isna().any(axis=1)
 is_all_na = score_gdf[year_cols].isna().all(axis=1)
@@ -138,8 +202,20 @@ transitional_gdf = score_gdf[has_some_na & ~ is_all_na]
 print(f"Transitional TAZ count: {len(transitional_gdf)}")
 
 # Plot
-ax = score_gdf.plot(color="lightgrey", edgecolor="white", linewidth=0.2, figsize=(8, 10))
-transitional_gdf.plot(ax=ax, color="crimson")
+fig, ax = plt.subplots(figsize=(9, 11), dpi=300)
+score_gdf.plot(ax=ax, color="lightgrey", edgecolor="white", linewidth=0.2)
+transitional_gdf.plot(ax=ax, color="crimson", edgecolor="white", linewidth=0.2)
+add_wasatch_city_labels(ax, score_gdf.crs, fontsize=9, markersize=22)
+
+legend_handles = [
+    mpatches.Patch(color="crimson", label=f"Transitional NaN TAZs (n={len(transitional_gdf):,})"),
+    mpatches.Patch(color="lightgrey", label=f"Other WFRC TAZs (n={len(score_gdf) - len(transitional_gdf):,})"),
+]
+ax.legend(handles=legend_handles, loc="lower left", fontsize=9.5, frameon=True, facecolor="white", framealpha=0.92)
+ax.set_title("Wasatch Front Transitional NaN TAZs (2019–2050)", fontsize=14, fontweight="bold", pad=12)
+ax.set_axis_off()
+plt.tight_layout()
+plt.show()
 ```
 
 ### Drop taz that stay NAN
@@ -153,6 +229,7 @@ print(f"Rows with NaN: {rows_with_nan}")
 ```
 
 ### Backfill rows that transition
+
 Instead of dropping 94 TAZ I will backfill them with the first value. That way we can use them and since the value will stay the same it won't reflect any change
 
 ```{python}
@@ -163,7 +240,7 @@ rows_with_nan = score_gdf.isna().any(axis=1).sum()
 print(f"Rows with NaN: {rows_with_nan}")
 ```
 
-There is still one more row that was not caught. It only has the last few years where it did not stay at 1 fill it with 1. 
+There is still one more row that was not caught. It only has the last few years where it did not stay at 1 fill it with 1.
 
 ```{python}
 # Inspect that row
@@ -375,60 +452,9 @@ plt.title(f"KNN at 7 Neighbors for TAZ {taz_id}")
 plt.show()
 ```
 
-### Hybrid Weights (Queens and KNN)
-
-Combines immediate shared boundaries with a minimum of 7 neighbors
-
-```{python}
-w_hybrid = libpysal.weights.w_union(w_queen, w_knn7)
-w_hybrid.transform = "R"
-moran_hybrid = esda.moran.Moran(y, w_hybrid)
-```
-
-```{python}
-print(
-    f"3. Hybrid Moran's I: {moran_hybrid.I:.4f} (p-value norm: {moran_hybrid.p_norm}) (p-value sim: {moran_hybrid.p_sim})"
-)
-```
-
-### Map Neighbors for visualization
-
-```{python}
-# 1. Select taz_id for focal TAZ
-taz_id = score_gdf.index[1000]
-
-# 2. Get the neighbor IDs for the focal TAZ
-neighbor_ids = w_hybrid.neighbors[taz_id]
-
-# 3. Slice the GeoDataFrame to get the specific polygons
-focal_gdf = score_gdf.loc[[taz_id]] 
-neighbors_gdf = score_gdf.loc[neighbor_ids]
-
-# 4. Plot the stacked layers
-fig, ax = plt.subplots(figsize=(10, 10))
-
-# Base map (all TAZs in grey)
-score_gdf.plot(ax=ax, color="lightgrey", edgecolor="white", linewidth=0.2)
-
-# Neighbors map (blue)
-neighbors_gdf.plot(ax=ax, color="dodgerblue", edgecolor="white", linewidth=0.5)
-
-# Focal TAZ map (red)
-focal_gdf.plot(ax=ax, color="crimson", edgecolor="black", linewidth=1.5)
-
-# Zoom the camera in closer to the action
-# (GeoPandas total_bounds gives [minx, miny, maxx, maxy])
-minx, miny, maxx, maxy = neighbors_gdf.total_bounds
-ax.set_xlim(minx - 5000, maxx + 5000)
-ax.set_ylim(miny - 5000, maxy + 5000)
-
-plt.title(f"Hybrid Neighbors for TAZ {taz_id}")
-plt.show()
-```
-
 ### Checking the quality of the different weights
 
-Components - ideally you want 1 component because that means all taz are connected by neighbor links. 
+Components - ideally you want 1 component because that means all taz are connected by neighbor links.
 
 Density - percent of all taz to taz pairs that are connected as neighbors. Want density under 1%
 
@@ -437,7 +463,6 @@ Density - percent of all taz to taz pairs that are connected as neighbors. Want 
 weights_dict = {
     "Queen": w_queen,
     "KNN-7": w_knn7,
-    "Hybrid": w_hybrid,
 }
 
 # Print the network topology stats for each
@@ -451,50 +476,6 @@ for name, w in weights_dict.items():
 print( f"1. Queen Moran's I: {moran_queen.I:.4f} (p-value norm: {moran_queen.p_norm}) (p-value sim: {moran_queen.p_sim})")
 
 print(f"2. KNN-7 Moran's I: {moran_knn7.I:.4f} (p-value norm: {moran_knn7.p_norm}) (p-value sim: {moran_knn7.p_sim})")
-
-print(f"3. Hybrid Moran's I: {moran_hybrid.I:.4f} (p-value norm: {moran_hybrid.p_norm}) (p-value sim: {moran_hybrid.p_sim})")
-```
-
-### Calculate Global Morans I for each year (Queens)
-
-```{python}
-w_analysis = w_queen 
-
-# 2. Set up empty lists to store the year and the corresponding Moran's I score
-years = list(range(2019, 2051))
-morans_i_scores = []
-p_values = []
-
-# 3. Loop through each year, calculate Moran's I, and store the results
-for year in years:
-    col_name = f"YEAR{year}"
-    y = score_gdf[col_name]
-    
-    # Calculate Global Moran's I
-    mi = esda.moran.Moran(y, w_analysis)
-    
-    # Append the results to our lists
-    morans_i_scores.append(mi.I)
-    p_values.append(mi.p_norm) 
-
-# 4. Plot the timeline
-fig, ax = plt.subplots(figsize=(12, 6))
-
-# Plot the line with circular markers at each year
-ax.plot(years, morans_i_scores, marker='o', linestyle='-', color='dodgerblue', linewidth=2)
-
-# Formatting the chart
-ax.set_title("Trend of Spatial Clustering (Global Moran's I) from 2019 to 2050", fontsize=14)
-ax.set_xlabel("Year", fontsize=12)
-ax.set_ylabel("Global Moran's I", fontsize=12)
-
-# Add a grid and format the x-axis to show every other year clearly
-ax.grid(True, linestyle='--', alpha=0.6)
-ax.set_xticks(range(2019, 2051, 2))
-plt.xticks(rotation=45)
-
-plt.tight_layout()
-plt.show()
 ```
 
 ### Calculate the Global Morans I for each year (KNN)
@@ -539,53 +520,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-### Calculate Global Morans I for Each Year (Hybrid)
-
-```{python}
-w_analysis = w_hybrid
-
-# 2. Set up empty lists to store the year and the corresponding Moran's I score
-years = list(range(2019, 2051))
-morans_i_scores = []
-p_values = []
-
-# 3. Loop through each year, calculate Moran's I, and store the results
-for year in years:
-    col_name = f"YEAR{year}"
-    y = score_gdf[col_name]
-    
-    # Calculate Global Moran's I
-    mi = esda.moran.Moran(y, w_analysis)
-    
-    # Append the results to our lists
-    morans_i_scores.append(mi.I)
-    p_values.append(mi.p_norm) 
-
-# 4. Plot the timeline
-fig, ax = plt.subplots(figsize=(12, 6))
-
-# Plot the line with circular markers at each year
-ax.plot(years, morans_i_scores, marker='o', linestyle='-', color='dodgerblue', linewidth=2)
-
-# Formatting the chart
-ax.set_title("Trend of Spatial Clustering (Global Moran's I) from 2019 to 2050", fontsize=14)
-ax.set_xlabel("Year", fontsize=12)
-ax.set_ylabel("Global Moran's I", fontsize=12)
-
-# Add a grid and format the x-axis to show every other year clearly
-ax.grid(True, linestyle='--', alpha=0.6)
-ax.set_xticks(range(2019, 2051, 2))
-plt.xticks(rotation=45)
-
-plt.tight_layout()
-plt.show()
-```
-
 ### Local Morans I every 10 years (KNN)
-
-```{python}
-import matplotlib.patches as mpatches
-```
 
 ```{python}
 import esda.moran
@@ -608,17 +543,17 @@ lisa_colors = {
 }
 
 # 3. Run Local Moran's I for each decade and store the cluster labels
-lisa_knn_gdf = score_gdf.copy()
+lisa_gdf = score_gdf.copy()
 
 for year in lisa_years:
     col = f"YEAR{year}"
-    lisa = esda.moran.Moran_Local(lisa_knn_gdf[col], w_analysis, permutations=999)
+    lisa = esda.moran.Moran_Local(lisa_gdf[col], w_analysis, permutations=999)
     
     # Assign LISA labels where p_sim < 0.05; carve Mixed Use out of Not Significant
     sig = lisa.p_sim < 0.05
-    labels = ["Not Significant"] * len(lisa_knn_gdf)
+    labels = ["Not Significant"] * len(lisa_gdf)
     
-    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_knn_gdf[col])):
+    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_gdf[col])):
         if is_sig:
             if quad == 1:
                 labels[i] = "HH (Job Cluster)"
@@ -631,7 +566,7 @@ for year in lisa_years:
         elif mixed_min <= val <= mixed_max:
             labels[i] = "Mixed Use (0.4–0.6)"
                 
-    lisa_knn_gdf[f"LISA_{year}"] = labels
+    lisa_gdf[f"LISA_{year}"] = labels
 
 # 4. Generate 4 individual full-size plots with dynamic category counts in the legend
 for year in lisa_years:
@@ -640,7 +575,7 @@ for year in lisa_years:
     legend_patches = []
     
     for label, color in lisa_colors.items():
-        subset = lisa_knn_gdf[lisa_knn_gdf[col] == label]
+        subset = lisa_gdf[lisa_gdf[col] == label]
         count = len(subset)
         
         if count > 0:
@@ -665,85 +600,12 @@ for year in lisa_years:
     plt.show()
 ```
 
-### Local Moran's I (Queen)
+## Plot areas where clusters are growing/shrinking
+
+Change to KNN
 
 ```{python}
-w_analysis = w_queen 
-lisa_years = [2020, 2030, 2040, 2050]
-mixed_min, mixed_max = 0.4, 0.6  # Community Score range for Mixed Use
-
-# 2. Define LISA colors and labels tailored to your Community Score
-lisa_colors = {
-    "Not Significant": "#e0e0e0",          # Light grey
-    "Mixed Use (0.4–0.6)": "#4daf4a",      # Green
-    "HH (Job Cluster)": "#d7191c",         # Red
-    "LL (Residential Cluster)": "#2c7bb6", # Blue
-    "HL (Job Outlier)": "#fdae61",         # Orange
-    "LH (Residential Outlier)": "#abd9e9", # Light blue
-}
-
-# 3. Run Local Moran's I for each decade and store the cluster labels
-lisa_queen_gdf = score_gdf.copy()
-
-for year in lisa_years:
-    col = f"YEAR{year}"
-    lisa = esda.moran.Moran_Local(lisa_queen_gdf[col], w_analysis, permutations=999)
-    
-    # Assign LISA labels where p_sim < 0.05; carve Mixed Use out of Not Significant
-    sig = lisa.p_sim < 0.05
-    labels = ["Not Significant"] * len(lisa_queen_gdf)
-    
-    for i, (is_sig, quad, val) in enumerate(zip(sig, lisa.q, lisa_queen_gdf[col])):
-        if is_sig:
-            if quad == 1:
-                labels[i] = "HH (Job Cluster)"
-            elif quad == 2:
-                labels[i] = "LH (Residential Outlier)"
-            elif quad == 3:
-                labels[i] = "LL (Residential Cluster)"
-            elif quad == 4:
-                labels[i] = "HL (Job Outlier)"
-        elif mixed_min <= val <= mixed_max:
-            labels[i] = "Mixed Use (0.4–0.6)"
-                
-    lisa_queen_gdf[f"LISA_{year}"] = labels
-
-# 4. Generate 4 individual full-size plots with dynamic category counts in the legend
-for year in lisa_years:
-    fig, ax = plt.subplots(figsize=(8, 12))
-    col = f"LISA_{year}"
-    legend_patches = []
-    
-    for label, color in lisa_colors.items():
-        subset = lisa_queen_gdf[lisa_queen_gdf[col] == label]
-        count = len(subset)
-        
-        if count > 0:
-            subset.plot(ax=ax, color=color, edgecolor="white", linewidth=0.15)
-            
-        # Build legend entry with the exact TAZ count for this year
-        legend_patches.append(
-            mpatches.Patch(color=color, label=f"{label} (n={count:,})")
-        )
-            
-    ax.set_title(f"Wasatch Front Local Moran's I Clusters Queen ({year})", fontsize=15)
-    ax.set_axis_off()
-    ax.legend(
-        handles=legend_patches,
-        loc="upper right",
-        fontsize=10,
-        frameon=True,
-        facecolor="white",
-    )
-    
-    plt.tight_layout()
-    plt.show()
-```
-
-### Plot areas where clusters are growing/shrinking (KNN)
-
-```{python}
-# 1. Classify cluster formation and change from your existing KNN LISA_2020 and LISA_2050 columns
+# 1. Classify cluster formation and change from your existing LISA_2020 and LISA_2050 columns
 def classify_transition(row):
     c20, c50 = row["LISA_2020"], row["LISA_2050"]
     
@@ -762,7 +624,7 @@ def classify_transition(row):
     else:
         return "Not Significant / Other"
 
-lisa_knn_gdf["Cluster_Change_20_50"] = lisa_knn_gdf.apply(classify_transition, axis=1)
+lisa_gdf["Cluster_Change_20_50"] = lisa_gdf.apply(classify_transition, axis=1)
 
 # 2. Define colors for cluster emergence and persistence
 transition_palette = {
@@ -780,7 +642,7 @@ fig, ax = plt.subplots(figsize=(8, 12), dpi=300)
 legend_patches = []
 
 for label, color in transition_palette.items():
-    subset = lisa_knn_gdf[lisa_knn_gdf["Cluster_Change_20_50"] == label]
+    subset = lisa_gdf[lisa_gdf["Cluster_Change_20_50"] == label]
     count = len(subset)
     
     if count > 0:
@@ -850,8 +712,8 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 
 # Load LODES 2024 Utah WAC block-level jobs with w_geocode preserved as string
-wac_primary = Path("data/ut_wac_S000_JT00_2024.csv")
-wac_fallback = Path("data/ut_wac_SI03_JT05_2024.csv")
+wac_primary = Path("Data/ut_wac_S000_JT00_2024.csv")
+wac_fallback = Path("Data/ut_wac_SI03_JT05_2024.csv")
 
 if wac_primary.exists():
     wac_path = wac_primary
@@ -872,16 +734,22 @@ cns_cols = [f"CNS{i:02d}" for i in range(1, 21)]
 wac_tract = wac_df.groupby("GEOID", as_index=False)[["C000"] + cns_cols].sum()
 
 # Load BLS QCEW 2024 Annual Averages for Utah statewide
-qcew_df = pd.read_csv("data/49000.csv", dtype={"industry_code": str})
-qcew_df["own_code"] = pd.to_numeric(qcew_df["own_code"], errors="coerce")
-qcew_df["agglvl_code"] = pd.to_numeric(qcew_df["agglvl_code"], errors="coerce")
-qcew_df["avg_annual_pay"] = pd.to_numeric(qcew_df["avg_annual_pay"], errors="coerce")
+qcew_df = pd.read_csv("Data/49000.csv", dtype={"industry_code": str})
+for col in ["own_code", "agglvl_code", "annual_avg_emplvl", "total_annual_wages", "avg_annual_pay"]:
+    qcew_df[col] = pd.to_numeric(qcew_df[col], errors="coerce")
+qcew_df["industry_code"] = qcew_df["industry_code"].str.strip()
 
-# Filter to Total Covered (own_code == 0) statewide 2-digit NAICS sectors (agglvl_code == 54)
-qcew_sectors = qcew_df[
-    (qcew_df["own_code"] == 0) & (qcew_df["agglvl_code"] == 54)
-].copy()
-qcew_sectors["industry_code"] = qcew_sectors["industry_code"].str.strip()
+# Filter to statewide 2-digit NAICS sectors (agglvl_code == 54):
+# prefer own_code == 0 if present, otherwise aggregate across all ownerships (1, 2, 3, 5)
+qcew_sectors = qcew_df[(qcew_df["own_code"] == 0) & (qcew_df["agglvl_code"] == 54)].copy()
+if qcew_sectors.empty:
+    qcew_sectors = (
+        qcew_df[(qcew_df["agglvl_code"] == 54) & (qcew_df["annual_avg_emplvl"] > 0)]
+        .groupby("industry_code", as_index=False)[["total_annual_wages", "annual_avg_emplvl"]]
+        .sum()
+    )
+    qcew_sectors["avg_annual_pay"] = qcew_sectors["total_annual_wages"] / qcew_sectors["annual_avg_emplvl"]
+
 pay_by_naics = qcew_sectors.set_index("industry_code")["avg_annual_pay"].to_dict()
 
 # Map LODES CNS01-CNS20 columns to BLS 2-digit NAICS industry codes
@@ -938,12 +806,12 @@ def load_acs_housing_metric(filepath, raw_col, out_col):
     return df[["GEOID", out_col]]
 
 home_value_df = load_acs_housing_metric(
-    "data/ACSDT5Y2024.B25077-Data.csv",
+    "Data/ACSDT5Y2024.B25077-Data.csv",
     raw_col="B25077_001E",
     out_col="median_home_value",
 )
 gross_rent_df = load_acs_housing_metric(
-    "data/ACSDT5Y2024.B25064-Data.csv",
+    "Data/ACSDT5Y2024.B25064-Data.csv",
     raw_col="B25064_001E",
     out_col="median_gross_rent",
 )
@@ -958,7 +826,7 @@ print(f"Valid Median Gross Rent tracts: {gross_rent_df['median_gross_rent'].notn
 # Six Wasatch Front counties: Box Elder, Davis, Salt Lake, Tooele, Utah, Weber
 wasatch_front_counties = ["003", "011", "035", "045", "049", "057"]
 
-tracts_gdf = gpd.read_file("data/tl_2024_49_tract.shp")
+tracts_gdf = gpd.read_file("Data/tl_2024_49_tract.shp")
 tracts_gdf["COUNTYFP"] = tracts_gdf["COUNTYFP"].astype(str).str.zfill(3)
 tracts_gdf["GEOID"] = tracts_gdf["GEOID"].astype(str).str.zfill(11)
 
@@ -1042,6 +910,22 @@ rental_gdf, rental_global_bv, rental_local_bv = run_bivariate_lisa(
 ### 5. Publication-Ready Visualizations & Summary Table
 
 ```{python}
+ensure_pyproj_datadir()
+
+# Dissolve tracts by county for clear regional county boundaries
+county_bounds = tracts_wf.dissolve(by="COUNTYFP")
+
+# Frame the map around the analyzed Wasatch Front tracts (+12 km padding, no far-west desert)
+data_bounds = pd.concat([sales_gdf.geometry, rental_gdf.geometry]).total_bounds
+pad_m = 12000
+corridor_bounds = [
+    data_bounds[0] - pad_m,
+    data_bounds[1] - pad_m,
+    data_bounds[2] + pad_m,
+    data_bounds[3] + pad_m,
+]
+geo_crs = tracts_gdf.crs if "tracts_gdf" in globals() and tracts_gdf.crs is not None else "EPSG:4326"
+
 # 1x2 side-by-side Bivariate LISA maps for Sales and Rental markets
 fig, axes = plt.subplots(1, 2, figsize=(16, 11), dpi=300)
 
@@ -1059,8 +943,8 @@ market_panels = [
 ]
 
 for ax, market_gdf, panel_title in market_panels:
-    # Subtle background outline for any excluded tracts (e.g., 0 jobs or suppressed ACS)
-    tracts_wf.plot(ax=ax, color="#f2f2f2", edgecolor="white", linewidth=0.15)
+    # Base map showing all Wasatch Front census tract borders (no-data tracts in white)
+    tracts_wf.plot(ax=ax, color="#ffffff", edgecolor="#c8c8c8", linewidth=0.35)
     legend_patches = []
     
     for label, color in biv_colors.items():
@@ -1068,21 +952,28 @@ for ax, market_gdf, panel_title in market_panels:
         count = len(subset)
         
         if count > 0:
-            subset.plot(ax=ax, color=color, edgecolor="white", linewidth=0.15)
+            subset.plot(ax=ax, color=color, edgecolor="#555555", linewidth=0.45)
             
         legend_patches.append(
             mpatches.Patch(color=color, label=f"{label} (n={count:,})")
         )
         
+    # Overlay county borders and city location labels for regional context
+    county_bounds.boundary.plot(ax=ax, color="#2b2b2b", linewidth=1.0, alpha=0.85)
+    add_wasatch_city_labels(ax, tracts_wf.crs, geo_crs=geo_crs, fontsize=8.5, markersize=18)
+        
+    ax.set_xlim(corridor_bounds[0], corridor_bounds[2])
+    ax.set_ylim(corridor_bounds[1], corridor_bounds[3])
     ax.set_title(panel_title, fontsize=12.5, fontweight="bold", pad=10)
     ax.set_axis_off()
     ax.legend(
         handles=legend_patches,
-        loc="upper right",
+        loc="lower left",
         fontsize=8.5,
         title="Bivariate LISA (p < 0.05)",
         frameon=True,
         facecolor="white",
+        framealpha=0.92,
     )
 
 plt.suptitle(
