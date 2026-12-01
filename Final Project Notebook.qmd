@@ -24,11 +24,11 @@ import matplotlib.pyplot as plt
 [WFRC Household Projections (TAZ) - RTP 2023](https://data.wfrc.utah.gov/datasets/dac340eaa63d4313a389463b8389cd31/about)
 
 ```{python}
-jobs = gpd.read_file('../Data/All_Jobs_TAZ_Projections_RTP_2023.shp')
+jobs = gpd.read_file('./Data/All_Jobs_TAZ_Projections_RTP_2023.shp')
 
-households = gpd.read_file('../Data/Household_TAZ_Projections_RTP_2023.shp')
+households = gpd.read_file('./Data/Household_TAZ_Projections_RTP_2023.shp')
 
-type(jobs)
+print(type(jobs))
 ```
 
 ### Filter to only WFRC TAZ
@@ -131,68 +131,6 @@ print(f"second check {score_gdf[year_cols].isna().all(axis=1).sum()}")
 figure out what to do with the other 94 taz
 
 ```{python}
-import os
-import sys
-from pathlib import Path
-import pyproj
-import matplotlib.patches as mpatches
-import matplotlib.patheffects as pe
-from shapely.geometry import Point
-
-def ensure_pyproj_datadir():
-    """Point pyproj to the active Python environment's proj.db on Windows."""
-    for candidate_proj in [
-        Path(sys.prefix) / "Library" / "share" / "proj",
-        Path(pyproj.__file__).resolve().parent / "proj_dir" / "share" / "proj",
-    ]:
-        if (candidate_proj / "proj.db").exists():
-            os.environ["PROJ_DATA"] = str(candidate_proj)
-            os.environ["PROJ_LIB"] = str(candidate_proj)
-            pyproj.datadir.set_data_dir(str(candidate_proj))
-            break
-
-WASATCH_CITY_COORDS = {
-    "Brigham City": (41.5102, -112.0155, (6, 4)),
-    "Ogden": (41.2230, -111.9738, (6, 4)),
-    "Layton": (41.0602, -111.9711, (6, -4)),
-    "Salt Lake City": (40.7608, -111.8910, (6, 5)),
-    "West Valley City": (40.6916, -112.0011, (-6, -8)),
-    "Tooele": (40.5308, -112.2983, (6, 4)),
-    "Sandy": (40.5649, -111.8389, (6, -2)),
-    "Lehi": (40.3916, -111.8508, (-6, -8)),
-    "Provo": (40.2338, -111.6585, (6, 4)),
-}
-
-def add_wasatch_city_labels(ax, target_crs, geo_crs="EPSG:4326", fontsize=8.5, markersize=18):
-    """Plot Wasatch Front city markers and haloed labels onto an existing map axis."""
-    ensure_pyproj_datadir()
-    city_gdf = gpd.GeoDataFrame(
-        {
-            "name": list(WASATCH_CITY_COORDS.keys()),
-            "offset": [v[2] for v in WASATCH_CITY_COORDS.values()],
-        },
-        geometry=[Point(lon, lat) for lat, lon, _ in WASATCH_CITY_COORDS.values()],
-        crs=geo_crs,
-    ).to_crs(target_crs)
-
-    city_gdf.plot(ax=ax, color="#111111", markersize=markersize, zorder=5)
-    for _, row in city_gdf.iterrows():
-        dx, dy = row["offset"]
-        ha = "right" if dx < 0 else "left"
-        ax.annotate(
-            row["name"],
-            xy=(row.geometry.x, row.geometry.y),
-            xytext=(dx, dy),
-            textcoords="offset points",
-            fontsize=fontsize,
-            fontweight="bold",
-            color="#111111",
-            ha=ha,
-            va="center",
-            zorder=6,
-            path_effects=[pe.withStroke(linewidth=2.5, foreground="white")],
-        )
-
 # Store two boolean checks on year_cols
 has_some_na = score_gdf[year_cols].isna().any(axis=1)
 is_all_na = score_gdf[year_cols].isna().all(axis=1)
@@ -202,20 +140,8 @@ transitional_gdf = score_gdf[has_some_na & ~ is_all_na]
 print(f"Transitional TAZ count: {len(transitional_gdf)}")
 
 # Plot
-fig, ax = plt.subplots(figsize=(9, 11), dpi=300)
-score_gdf.plot(ax=ax, color="lightgrey", edgecolor="white", linewidth=0.2)
-transitional_gdf.plot(ax=ax, color="crimson", edgecolor="white", linewidth=0.2)
-add_wasatch_city_labels(ax, score_gdf.crs, fontsize=9, markersize=22)
-
-legend_handles = [
-    mpatches.Patch(color="crimson", label=f"Transitional NaN TAZs (n={len(transitional_gdf):,})"),
-    mpatches.Patch(color="lightgrey", label=f"Other WFRC TAZs (n={len(score_gdf) - len(transitional_gdf):,})"),
-]
-ax.legend(handles=legend_handles, loc="lower left", fontsize=9.5, frameon=True, facecolor="white", framealpha=0.92)
-ax.set_title("Wasatch Front Transitional NaN TAZs (2019–2050)", fontsize=14, fontweight="bold", pad=12)
-ax.set_axis_off()
-plt.tight_layout()
-plt.show()
+ax = score_gdf.plot(color="lightgrey", edgecolor="white", linewidth=0.2, figsize=(8, 10))
+transitional_gdf.plot(ax=ax, color="crimson")
 ```
 
 ### Drop taz that stay NAN
@@ -309,12 +235,12 @@ score_gdf.plot(
     linewidth=0.1,
     legend=True,
     legend_kwds={
-        "label": "Change in Community Score (2050 minus 2019)\n[← More Residential | More Employment →]",
+        "label": "1 is more Employment dominant",
         "shrink": 0.65
     }
 )
 
-ax.set_title("Net Change in TAZ Community Score (2019–2050)", fontsize=13, fontweight="bold", pad=12)
+ax.set_title("Net Change in TAZ Community Score (2019–2050)",fontsize=24, fontweight="bold", pad=12)
 ax.set_xlabel("Easting [Meters]")
 ax.set_ylabel("Northing [Meters]")
 plt.tight_layout()
@@ -445,10 +371,10 @@ focal_gdf.plot(ax=ax, color="crimson", edgecolor="black", linewidth=1.5)
 # Zoom the camera in closer to the action
 # (GeoPandas total_bounds gives [minx, miny, maxx, maxy])
 minx, miny, maxx, maxy = neighbors_gdf.total_bounds
-ax.set_xlim(minx - 5000, maxx + 5000)
-ax.set_ylim(miny - 5000, maxy + 5000)
+ax.set_xlim(minx - 1000, maxx + 1000)
+ax.set_ylim(miny - 1000, maxy + 1000)
 
-plt.title(f"KNN at 7 Neighbors for TAZ {taz_id}")
+plt.title(f"KNN at 7 Neighbors for TAZ {taz_id}", fontsize = 24)
 plt.show()
 ```
 
@@ -602,8 +528,6 @@ for year in lisa_years:
 
 ## Plot areas where clusters are growing/shrinking
 
-Change to KNN
-
 ```{python}
 # 1. Classify cluster formation and change from your existing LISA_2020 and LISA_2050 columns
 def classify_transition(row):
@@ -699,7 +623,7 @@ plt.show()
 
 ## Baseline Jobs-Housing Affordability Match (Bivariate LISA)
 
-### 1. Calculate NAICS-Weighted Workplace Salary ($X$) per Census Tract
+### Calculate NAICS-Weighted Workplace Salary ($X$) per Census Tract
 
 ```{python}
 from pathlib import Path
@@ -793,7 +717,7 @@ print(f"Utah tracts with non-zero sector jobs: {len(wac_tract):,}")
 print(f"Statewide mean tract salary: ${wac_tract['est_avg_salary'].mean():,.0f}")
 ```
 
-### 2. Clean ACS 5-Year Housing Cost Data ($Y$)
+### Clean ACS 5-Year Housing Cost Data ($Y$)
 
 ```{python}
 def load_acs_housing_metric(filepath, raw_col, out_col):
@@ -820,7 +744,7 @@ print(f"Valid Median Home Value tracts: {home_value_df['median_home_value'].notn
 print(f"Valid Median Gross Rent tracts: {gross_rent_df['median_gross_rent'].notna().sum():,}")
 ```
 
-### 3. Spatial Join & Filtering
+### Spatial Join & Filtering
 
 ```{python}
 # Six Wasatch Front counties: Box Elder, Davis, Salt Lake, Tooele, Utah, Weber
@@ -847,7 +771,7 @@ tracts_merged = (
 print(f"Wasatch Front Census Tracts: {len(tracts_merged):,} (CRS: {tracts_merged.crs})")
 ```
 
-### 4. Bivariate Global Moran's I & Bivariate LISA
+### Bivariate Global Moran's I & Bivariate LISA
 
 ```{python}
 biv_colors = {
@@ -907,10 +831,25 @@ rental_gdf, rental_global_bv, rental_local_bv = run_bivariate_lisa(
 )
 ```
 
-### 5. Publication-Ready Visualizations & Summary Table
+### Visualization and Summary Table
 
 ```{python}
-ensure_pyproj_datadir()
+import os
+import sys
+import pyproj
+import matplotlib.patheffects as pe
+from shapely.geometry import Point
+
+# Ensure pyproj uses the active Python environment's proj.db (avoids Windows PROJ_LIB conflicts)
+for candidate_proj in [
+    Path(sys.prefix) / "Library" / "share" / "proj",
+    Path(pyproj.__file__).resolve().parent / "proj_dir" / "share" / "proj",
+]:
+    if (candidate_proj / "proj.db").exists():
+        os.environ["PROJ_DATA"] = str(candidate_proj)
+        os.environ["PROJ_LIB"] = str(candidate_proj)
+        pyproj.datadir.set_data_dir(str(candidate_proj))
+        break
 
 # Dissolve tracts by county for clear regional county boundaries
 county_bounds = tracts_wf.dissolve(by="COUNTYFP")
@@ -924,7 +863,28 @@ corridor_bounds = [
     data_bounds[2] + pad_m,
     data_bounds[3] + pad_m,
 ]
+
+# Project key Wasatch Front city locations from the tracts' geographic CRS to the map CRS
+city_coords = {
+    "Brigham City": (41.5102, -112.0155, (6, 4)),
+    "Ogden": (41.2230, -111.9738, (6, 4)),
+    "Layton": (41.0602, -111.9711, (6, -4)),
+    "Salt Lake City": (40.7608, -111.8910, (6, 5)),
+    "West Valley City": (40.6916, -112.0011, (-6, -8)),
+    "Tooele": (40.5308, -112.2983, (6, 4)),
+    "Sandy": (40.5649, -111.8389, (6, -2)),
+    "Lehi": (40.3916, -111.8508, (-6, -8)),
+    "Provo": (40.2338, -111.6585, (6, 4)),
+}
 geo_crs = tracts_gdf.crs if "tracts_gdf" in globals() and tracts_gdf.crs is not None else "EPSG:4326"
+city_gdf = gpd.GeoDataFrame(
+    {
+        "name": list(city_coords.keys()),
+        "offset": [v[2] for v in city_coords.values()],
+    },
+    geometry=[Point(lon, lat) for lat, lon, _ in city_coords.values()],
+    crs=geo_crs,
+).to_crs(tracts_wf.crs)
 
 # 1x2 side-by-side Bivariate LISA maps for Sales and Rental markets
 fig, axes = plt.subplots(1, 2, figsize=(16, 11), dpi=300)
@@ -958,9 +918,27 @@ for ax, market_gdf, panel_title in market_panels:
             mpatches.Patch(color=color, label=f"{label} (n={count:,})")
         )
         
-    # Overlay county borders and city location labels for regional context
+    # Overlay county borders for regional context
     county_bounds.boundary.plot(ax=ax, color="#2b2b2b", linewidth=1.0, alpha=0.85)
-    add_wasatch_city_labels(ax, tracts_wf.crs, geo_crs=geo_crs, fontsize=8.5, markersize=18)
+    
+    # Add city point markers and haloed labels
+    city_gdf.plot(ax=ax, color="#111111", markersize=18, zorder=5)
+    for _, row in city_gdf.iterrows():
+        dx, dy = row["offset"]
+        ha = "right" if dx < 0 else "left"
+        ax.annotate(
+            row["name"],
+            xy=(row.geometry.x, row.geometry.y),
+            xytext=(dx, dy),
+            textcoords="offset points",
+            fontsize=8.5,
+            fontweight="bold",
+            color="#111111",
+            ha=ha,
+            va="center",
+            zorder=6,
+            path_effects=[pe.withStroke(linewidth=2.5, foreground="white")],
+        )
         
     ax.set_xlim(corridor_bounds[0], corridor_bounds[2])
     ax.set_ylim(corridor_bounds[1], corridor_bounds[3])
