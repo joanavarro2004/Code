@@ -279,10 +279,10 @@ rows_with_nan = score_gdf.isna().any(axis=1).sum()
 print(f"Rows with NaN: {rows_with_nan}")
 ```
 
-### Histogram of comm scores for 2020, 2035, and 2050
+### Histogram of comm scores for 2019, 2035, and 2050
 
 ```{python}
-hist_years = ["YEAR2020", "YEAR2035", "YEAR2050"]
+hist_years = ["YEAR2019", "YEAR2035", "YEAR2050"]
 fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharey=True, dpi=300)
 
 for ax, col in zip(axes, hist_years):
@@ -329,6 +329,8 @@ plt.suptitle(
     y=1.03,
 )
 plt.tight_layout()
+Path("Figures").mkdir(exist_ok=True)
+fig.savefig("Figures/Distribution of Comm Score.pdf", bbox_inches="tight", dpi=300)
 plt.show()
 ```
 
@@ -379,14 +381,20 @@ plt.show()
 ```{python}
 change = score_gdf["change_19_50"]
 total_taz = len(change)
-below_zero = int((change < 0).sum())
-at_zero = int((change == 0).sum())
-over_zero = int((change > 0).sum())
+threshold = 0.05
+more_housing = int((change < -threshold).sum())
+more_employment = int((change > threshold).sum())
+mean_change = change.mean()
 
-print(f"TAZs below 0 (more housing dominant): {below_zero} ({below_zero / total_taz:.1%})")
-print(f"TAZs at 0 (no change): {at_zero} ({at_zero / total_taz:.1%})")
-print(f"TAZs over 0 (more employment dominant): {over_zero} ({over_zero / total_taz:.1%})")
-print(f"Total TAZs: {total_taz}")
+print(
+    f"TAZs shifting > {threshold:.2f} toward housing (change < -{threshold:.2f}): "
+    f"{more_housing} ({more_housing / total_taz:.1%})"
+)
+print(
+    f"TAZs shifting > {threshold:.2f} toward employment (change > {threshold:.2f}): "
+    f"{more_employment} ({more_employment / total_taz:.1%})"
+)
+print(f"Mean change in community score (2019–2050): {mean_change:.4f}")
 ```
 
 ### Import Libraries for analysis
