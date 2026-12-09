@@ -11,8 +11,95 @@ jupyter: python3
 ### Load Libraries and Data
 
 ```{python}
+import os
+import sys
+from pathlib import Path
+
 import geopandas as gpd
+import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
+import pyproj
+from shapely.geometry import Point
+
+# Ensure pyproj uses the active Python environment's proj.db (avoids Windows PROJ_LIB conflicts)
+for _candidate_proj in [
+    Path(sys.prefix) / "Library" / "share" / "proj",
+    Path(pyproj.__file__).resolve().parent / "proj_dir" / "share" / "proj",
+]:
+    if (_candidate_proj / "proj.db").exists():
+        os.environ["PROJ_DATA"] = str(_candidate_proj)
+        os.environ["PROJ_LIB"] = str(_candidate_proj)
+        pyproj.datadir.set_data_dir(str(_candidate_proj))
+        break
+
+# Major WFRC-jurisdiction cities: (lat, lon, (dx_pt, dy_pt))
+CITY_COORDS = {
+    "Brigham City": (41.5102, -112.0155, (6, 2)),
+    "Ogden": (41.2230, -111.9738, (6, 3)),
+    "Layton": (41.0602, -111.9711, (-6, 2)),
+    "Farmington": (40.9805, -111.8874, (6, -1)),
+    "Salt Lake City": (40.7608, -111.8910, (6, 4)),
+    "West Valley City": (40.6916, -112.0011, (-6, 1)),
+    "West Jordan": (40.6097, -111.9391, (-6, 0)),
+    "Sandy": (40.5649, -111.8389, (6, -2)),
+    "Lehi": (40.3916, -111.8508, (6, 3)),
+    "Eagle Mountain": (40.3141, -112.0069, (-6, -2)),
+    "Orem": (40.2969, -111.6946, (-6, 3)),
+    "Provo": (40.2338, -111.6585, (6, -2)),
+    "Spanish Fork": (40.1150, -111.6549, (6, -2)),
+}
+
+
+def get_city_gdf(target_crs):
+    """Return a GeoDataFrame of major Wasatch Front cities projected to target_crs."""
+    return gpd.GeoDataFrame(
+        {
+            "name": list(CITY_COORDS.keys()),
+            "offset": [v[2] for v in CITY_COORDS.values()],
+        },
+        geometry=[Point(lon, lat) for lat, lon, _ in CITY_COORDS.values()],
+        crs="EPSG:4326",
+    ).to_crs(target_crs)
+
+
+def add_city_labels(ax, target_crs, fontsize=8.5, markersize=22, clip_to_axes=True):
+    """Plot city point markers and white-haloed labels on a map Axes."""
+    city_gdf = get_city_gdf(target_crs)
+    if clip_to_axes:
+        xmin, xmax = ax.get_xlim()
+        ymin, ymax = ax.get_ylim()
+        city_gdf = city_gdf[
+            city_gdf.geometry.x.between(xmin, xmax)
+            & city_gdf.geometry.y.between(ymin, ymax)
+        ]
+    if city_gdf.empty:
+        return city_gdf
+
+    city_gdf.plot(
+        ax=ax,
+        color="#111111",
+        edgecolor="white",
+        linewidth=0.7,
+        markersize=markersize,
+        zorder=5,
+    )
+    for _, row in city_gdf.iterrows():
+        dx, dy = row["offset"]
+        ha = "right" if dx < 0 else "left"
+        ax.annotate(
+            row["name"],
+            xy=(row.geometry.x, row.geometry.y),
+            xytext=(dx, dy),
+            textcoords="offset points",
+            fontsize=fontsize,
+            fontweight="bold",
+            color="#111111",
+            ha=ha,
+            va="center",
+            zorder=6,
+            path_effects=[pe.withStroke(linewidth=2.5, foreground="white")],
+        )
+    return city_gdf
 ```
 
 ### Links to Data
@@ -149,6 +236,9 @@ ax = score_gdf.plot(
     color="lightgrey", edgecolor="white", linewidth=0.2, figsize=(8, 10)
 )
 transitional_gdf.plot(ax=ax, color="crimson")
+add_city_labels(ax, score_gdf.crs)
+plt.tight_layout()
+plt.show()
 ```
 
 ### Drop taz that stay NAN
@@ -246,8 +336,7 @@ plt.show()
 
 ```{python}
 from matplotlib.colors import TwoSlopeNorm
-
-# Calculate net change from 2019 to 2050
+ 
 score_gdf["change_19_50"] = score_gdf["YEAR2050"] - score_gdf["YEAR2019"]
 
 # Center the color scale strictly at 0.0
@@ -256,29 +345,48 @@ max_abs_change = max(
 )
 norm = TwoSlopeNorm(vmin=-max_abs_change, vcenter=0.0, vmax=max_abs_change)
 
-fig, ax = plt.subplots(figsize=(9, 11), dpi=300)
+fig, ax = plt.subplots(figsize=(8, 12), dpi=300)
+
+# Place the colorbar inside the upper-right whitespace so it doesn't shrink the map width
+cax = ax.inset_axes([0.79, 0.56, 0.035, 0.38])
 
 score_gdf.plot(
     column="change_19_50",
     ax=ax,
+    cax=cax,
     cmap="RdBu_r",
     norm=norm,
     edgecolor="grey",
-    linewidth=0.1,
+    linewidth=0.25,
     legend=True,
-    legend_kwds={"label": "1 is more Employment dominant", "shrink": 0.65},
+    legend_kwds={"label": "1 is more Employment dominant"},
 )
 
 ax.set_title(
     "Net Change in TAZ Community Score (2019–2050)",
-    fontsize=24,
+    fontsize=15,
     fontweight="bold",
     pad=12,
 )
-ax.set_xlabel("Easting [Meters]")
-ax.set_ylabel("Northing [Meters]")
+ax.set_axis_off()
+add_city_labels(ax, score_gdf.crs)
 plt.tight_layout()
+Path("Figures").mkdir(exist_ok=True)
+fig.savefig("Figures/Change in Comm Score.png", bbox_inches="tight", dpi=300)
 plt.show()
+```
+
+```{python}
+change = score_gdf["change_19_50"]
+total_taz = len(change)
+below_zero = int((change < 0).sum())
+at_zero = int((change == 0).sum())
+over_zero = int((change > 0).sum())
+
+print(f"TAZs below 0 (more housing dominant): {below_zero} ({below_zero / total_taz:.1%})")
+print(f"TAZs at 0 (no change): {at_zero} ({at_zero / total_taz:.1%})")
+print(f"TAZs over 0 (more employment dominant): {over_zero} ({over_zero / total_taz:.1%})")
+print(f"Total TAZs: {total_taz}")
 ```
 
 ### Import Libraries for analysis
@@ -561,6 +669,7 @@ for year in lisa_years:
 
     ax.set_title(f"Wasatch Front Local Moran's I Clusters KNN ({year})", fontsize=15)
     ax.set_axis_off()
+    add_city_labels(ax, lisa_gdf.crs)
     ax.legend(
         handles=legend_patches,
         loc="upper right",
@@ -570,6 +679,8 @@ for year in lisa_years:
     )
 
     plt.tight_layout()
+    Path("Figures").mkdir(exist_ok=True)
+    fig.savefig(f"Figures/Local I {year}.png", bbox_inches="tight", dpi=300)
     plt.show()
 ```
 
@@ -631,6 +742,7 @@ ax.set_title(
     fontweight="bold",
 )
 ax.set_axis_off()
+add_city_labels(ax, lisa_gdf.crs)
 ax.legend(
     handles=legend_patches,
     loc="upper right",
@@ -641,6 +753,8 @@ ax.legend(
 )
 
 plt.tight_layout()
+Path("Figures").mkdir(exist_ok=True)
+fig.savefig("Figures/Cluster Formation.png", bbox_inches="tight", dpi=300)
 plt.show()
 ```
 
@@ -942,24 +1056,6 @@ rental_gdf, rental_global_bv, rental_local_bv = run_bivariate_lisa(
 ### Visualization and Summary Table
 
 ```{python}
-import os
-import sys
-
-import matplotlib.patheffects as pe
-import pyproj
-from shapely.geometry import Point
-
-# Ensure pyproj uses the active Python environment's proj.db (avoids Windows PROJ_LIB conflicts)
-for candidate_proj in [
-    Path(sys.prefix) / "Library" / "share" / "proj",
-    Path(pyproj.__file__).resolve().parent / "proj_dir" / "share" / "proj",
-]:
-    if (candidate_proj / "proj.db").exists():
-        os.environ["PROJ_DATA"] = str(candidate_proj)
-        os.environ["PROJ_LIB"] = str(candidate_proj)
-        pyproj.datadir.set_data_dir(str(candidate_proj))
-        break
-
 # Dissolve tracts by county for clear regional county boundaries
 county_bounds = tracts_wf.dissolve(by="COUNTYFP")
 
@@ -972,32 +1068,6 @@ corridor_bounds = [
     data_bounds[2] + pad_m,
     data_bounds[3] + pad_m,
 ]
-
-# Project key Wasatch Front city locations from the tracts' geographic CRS to the map CRS
-city_coords = {
-    "Brigham City": (41.5102, -112.0155, (6, 4)),
-    "Ogden": (41.2230, -111.9738, (6, 4)),
-    "Layton": (41.0602, -111.9711, (6, -4)),
-    "Salt Lake City": (40.7608, -111.8910, (6, 5)),
-    "West Valley City": (40.6916, -112.0011, (-6, -8)),
-    "Tooele": (40.5308, -112.2983, (6, 4)),
-    "Sandy": (40.5649, -111.8389, (6, -2)),
-    "Lehi": (40.3916, -111.8508, (-6, -8)),
-    "Provo": (40.2338, -111.6585, (6, 4)),
-}
-geo_crs = (
-    tracts_gdf.crs
-    if "tracts_gdf" in globals() and tracts_gdf.crs is not None
-    else "EPSG:4326"
-)
-city_gdf = gpd.GeoDataFrame(
-    {
-        "name": list(city_coords.keys()),
-        "offset": [v[2] for v in city_coords.values()],
-    },
-    geometry=[Point(lon, lat) for lat, lon, _ in city_coords.values()],
-    crs=geo_crs,
-).to_crs(tracts_wf.crs)
 
 # 1x2 side-by-side Bivariate LISA maps for Sales and Rental markets
 fig, axes = plt.subplots(1, 2, figsize=(16, 11), dpi=300)
@@ -1034,27 +1104,12 @@ for ax, market_gdf, panel_title in market_panels:
     # Overlay county borders for regional context
     county_bounds.boundary.plot(ax=ax, color="#2b2b2b", linewidth=1.0, alpha=0.85)
 
-    # Add city point markers and haloed labels
-    city_gdf.plot(ax=ax, color="#111111", markersize=18, zorder=5)
-    for _, row in city_gdf.iterrows():
-        dx, dy = row["offset"]
-        ha = "right" if dx < 0 else "left"
-        ax.annotate(
-            row["name"],
-            xy=(row.geometry.x, row.geometry.y),
-            xytext=(dx, dy),
-            textcoords="offset points",
-            fontsize=8.5,
-            fontweight="bold",
-            color="#111111",
-            ha=ha,
-            va="center",
-            zorder=6,
-            path_effects=[pe.withStroke(linewidth=2.5, foreground="white")],
-        )
-
     ax.set_xlim(corridor_bounds[0], corridor_bounds[2])
     ax.set_ylim(corridor_bounds[1], corridor_bounds[3])
+
+    # Add city point markers and haloed labels
+    add_city_labels(ax, tracts_wf.crs, fontsize=8.0, markersize=18)
+
     ax.set_title(panel_title, fontsize=12.5, fontweight="bold", pad=10)
     ax.set_axis_off()
     ax.legend(
@@ -1074,6 +1129,8 @@ plt.suptitle(
     y=0.98,
 )
 plt.tight_layout()
+Path("Figures").mkdir(exist_ok=True)
+fig.savefig("Figures/Affordability Match.pdf", bbox_inches="tight", dpi=300)
 plt.show()
 
 # Summary table across the four significant LISA quadrants for both markets
