@@ -1,1 +1,4 @@
 Data/
+.venv/
+.quarto/
+*_files/
